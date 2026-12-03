@@ -41,6 +41,18 @@ class TestModuleDocstrings:
             assert needle in doc, f"{name} docs do not mention {needle}"
 
 
+class TestSimilarityDocstrings:
+    def test_similarity(self):
+        functions = [
+            (simstring_rust.similarity, "simstring_rust.similarity"),
+            (simstring_rust.measures.similarity, "simstring_rust.measures.similarity"),
+        ]
+        for function, name in functions:
+            doc = assert_doc(function, name)
+            assert "extractor" in doc, f"{name} docs do not mention the extractor"
+            assert "measure" in doc, f"{name} docs do not mention the measure"
+
+
 class TestExtractorDocstrings:
     def test_character_ngrams(self):
         extractor = simstring_rust.extractors.CharacterNgrams

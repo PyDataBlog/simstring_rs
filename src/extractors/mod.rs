@@ -84,11 +84,20 @@ use rustc_hash::FxHashMap;
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ExtractorConfig {
-    /// `padding` is the expanded padding on each side of the text.
-    Character { n: usize, padding: String },
-    Word {
+    /// Configuration of a [`CharacterNgrams`] extractor.
+    Character {
+        /// Window length in characters.
         n: usize,
+        /// Expanded padding placed on each side of the text.
+        padding: String,
+    },
+    /// Configuration of a [`WordNgrams`] extractor.
+    Word {
+        /// Window length in words.
+        n: usize,
+        /// Separator used to split the text into words.
         splitter: String,
+        /// Token used to pad both ends of the word sequence.
         padder: String,
     },
 }

@@ -78,12 +78,4 @@ pub trait Database: Send + Sync {
     fn total_strings(&self) -> usize;
 }
 
-/// In-memory [`Database`] holding an inverted index in dense vectors: one
-/// posting list per `(feature, feature-set size)` pair, indexed directly by
-/// interned feature key without hashing. Inserts are linear in the string's
-/// feature count; lookups are O(1) per pair.
-///
-/// Index a corpus with [`new`](HashDb::new) and
-/// [`insert`](HashDb::insert); then hand it to a
-/// [`Searcher`](crate::Searcher) for queries.
 pub use hashdb::{HashDb, PersistenceError};

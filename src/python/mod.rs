@@ -38,6 +38,8 @@ Submodules:\n\
     searcher: ``Searcher`` with ``search()`` and ``ranked_search()``.\n\
     errors: the ``SearchError`` exception.\n\
 \n\
+    similarity: direct pairwise score between two strings, without a database.\n\
+\n\
 Typical usage::\n\
 \n\
     from simstring_rust.database import HashDb\n\
@@ -71,7 +73,10 @@ Classes:\n\
     Dice: ``2 * common / (x + y)`` (original SimString default).\n\
     ExactMatch: ``1.0`` only for identical feature sets.\n\
     Jaccard: ``common / (x + y - common)`` (strictest set measure).\n\
-    Overlap: ``common / min(x, y)`` (subset-friendly, most permissive).";
+    Overlap: ``common / min(x, y)`` (subset-friendly, most permissive).\n\
+\n\
+Functions:\n\
+    similarity: score two strings directly with an explicit extractor.";
 
 /// Docstring of the `simstring_rust.searcher` submodule.
 const SEARCHER_DOC: &str = "Threshold search engines over a ``HashDb``.\n\

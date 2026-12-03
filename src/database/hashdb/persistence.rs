@@ -20,20 +20,31 @@ type FeatureIdV1 = u32;
 #[derive(Debug, Error)]
 #[non_exhaustive]
 pub enum PersistenceError {
+    /// The snapshot could not be read from or written to disk.
     #[error(transparent)]
     Io(#[from] io::Error),
+    /// `file_name` is not a plain filename (it contains a path separator or a
+    /// parent-directory component).
     #[error("file_name must be a single filename")]
     InvalidFileName,
+    /// The database's feature extractor cannot be reconstructed from a
+    /// snapshot, as is the case for custom extractors.
     #[error("this feature extractor does not support snapshots")]
     UnsupportedExtractor,
+    /// The snapshot was written by an incompatible format version. The payload
+    /// is the version found in the file.
     #[error("unsupported snapshot version: {0}")]
     UnsupportedVersion(u32),
+    /// The snapshot failed validation. The payload describes the failed check.
     #[error("invalid snapshot: {0}")]
     InvalidSnapshot(&'static str),
+    /// The snapshot payload could not be encoded or decoded.
     #[error("invalid snapshot encoding: {0}")]
     Codec(#[from] postcard::Error),
+    /// The snapshot could not be allocated in memory.
     #[error("cannot allocate snapshot: {0}")]
     Allocation(#[from] TryReserveError),
+    /// The snapshot's feature dictionary could not be restored.
     #[error("cannot restore feature dictionary: {0}")]
     Interner(#[from] lasso::LassoError),
 }

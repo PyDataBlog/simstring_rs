@@ -15,7 +15,7 @@ runs:
   using: composite
   steps:
     - name: Set up uv
-      uses: astral-sh/setup-uv@v10.4.2
+      uses: astral-sh/setup-uv@v7
 
     - name: Test wheel across Python versions
       shell: bash

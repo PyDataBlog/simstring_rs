@@ -39,6 +39,7 @@ builds the Python package. The public Rust and Python APIs must remain aligned.
 | `tests/test_python_integration.rs` | Ignored helper that builds a wheel and runs `tests/python/` |
 | `examples/` | Basic and persistence examples for Rust and Python |
 | `benches/` | Rust benchmarks, persistence and release-regression checks, corpus data, and the cross-language harness |
+| `.github/actions/` | Reusable composite GitHub Actions (e.g., wheel test loop) |
 | `.github/workflows/` | CI, wheel builds, coverage, release, and PR-title validation |
 
 ## Ground rules
@@ -144,9 +145,16 @@ The strongest regression checks for these contracts are
 
 ## Validation commands
 
-Run these from the repository root. CI also checks every supported OS and target. If
-these local commands differ from `.github/workflows/test.yml`, the workflow wins; update
-this file when the workflow changes.
+Run these from the repository root. CI checks Linux, Windows, and macOS via
+`.github/workflows/test.yml` (`mode: pr` on PRs runs minimal macOS coverage; `mode: full`
+on `main` and releases adds newest macOS arm64 and macOS x86_64 wheel tests). macOS
+runner labels default to pinned images (`macos-15`, `macos-26`, `macos-15-intel`) and can
+be overridden with repository variables `MACOS_ARM64_RUNNER`, `MACOS_NEWEST_RUNNER`,
+`MACOS_WHEEL_BUILDER`, and `MACOS_X86_64_RUNNER` (note: `macos-15-intel` retires in
+August 2027; switch to `macos-26-intel` or an arm64 runner before then). CI also lints
+workflows with `actionlint`. If these local commands differ from
+`.github/workflows/test.yml`, the workflow wins; update this file when the workflow
+changes.
 
 ```bash
 cargo fmt --all -- --check

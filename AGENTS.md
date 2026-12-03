@@ -34,6 +34,7 @@ builds the Python package. The public Rust and Python APIs must remain aligned.
 | `src/python/mod.rs` | PyO3 classes and module layout |
 | `tests/test_search_reference.rs` | Brute-force reference checks for search and all measures |
 | `tests/test_search_corpus.rs` | Search checks against the benchmark corpus |
+| `tests/test_similarity.rs` | Pairwise similarity behavior across extractors and measures |
 | `tests/` | Focused behavior and snapshot tests |
 | `tests/python/` | Python binding tests |
 | `tests/fixtures/` | Versioned snapshot compatibility fixtures |

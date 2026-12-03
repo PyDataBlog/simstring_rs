@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.0](https://github.com/PyDataBlog/simstring_rs/compare/v0.6.0...v0.7.0) (2026-12-03)
+
+
+### Features
+
+* expose direct pairwise string similarity ([#116](https://github.com/PyDataBlog/simstring_rs/issues/116)) ([a235a92](https://github.com/PyDataBlog/simstring_rs/commit/a235a92fb31bf30a5190454f031085925e10c7a7))
+
 ## [0.6.0](https://github.com/PyDataBlog/simstring_rs/compare/v0.5.0...v0.6.0) (2026-10-27)
 
 

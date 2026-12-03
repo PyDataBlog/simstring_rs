@@ -11,6 +11,11 @@ on:
         description: Distinguishes CI wheels from release wheels in the same run
         required: true
         type: string
+      mode:
+        description: "Workflow coverage mode: pr (minimal macOS) or full (main/release)"
+        required: false
+        default: pr
+        type: string
 
 permissions:
   contents: read
@@ -20,6 +25,43 @@ env:
   RUST_BACKTRACE: 1
 
 jobs:
+  lint:
+    name: Lint (fmt, doc, actionlint)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+          components: rustfmt
+
+      - name: Set up cargo cache
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: ${{ runner.os }}-lint-cargo-${{ hashFiles('Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-lint-cargo-
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Check documentation
+        run: cargo doc --no-deps --document-private-items
+
+      - name: Lint GitHub Actions workflows
+        run: |
+          curl -fsSL "https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz" | tar -xz -C "$RUNNER_TEMP"
+          "$RUNNER_TEMP/actionlint"
+
   test:
     name: Test on ${{ matrix.target }} / ${{ matrix.rust }}
     runs-on: ${{ matrix.os }}
@@ -36,10 +78,7 @@ jobs:
           - os: windows-latest
             rust: stable
             target: x86_64-pc-windows-msvc
-          - os: macos-15-intel
-            rust: stable
-            target: x86_64-apple-darwin
-          - os: macos-latest
+          - os: ${{ vars.MACOS_ARM64_RUNNER || 'macos-15' }}
             rust: stable
             target: aarch64-apple-darwin
 
@@ -53,7 +92,7 @@ jobs:
         with:
           toolchain: ${{ matrix.rust }}
           target: ${{ matrix.target }}
-          components: rustfmt, clippy
+          components: clippy
 
       - name: Install cross
         if: matrix.target == 'aarch64-unknown-linux-gnu'
@@ -73,6 +112,7 @@ jobs:
           restore-keys: ${{ runner.os }}-${{ matrix.target }}-cargo-
 
       - name: Set up Python
+        if: matrix.target != 'aarch64-unknown-linux-gnu'
         uses: actions/setup-python@v7
         with:
           # GIL-enabled CPython: the abi3 wheels built here cannot be
@@ -80,7 +120,7 @@ jobs:
           python-version: "3.14"
 
       - name: Cache python dependencies
-        if: runner.os != 'macOS'
+        if: runner.os != 'macOS' && matrix.target != 'aarch64-unknown-linux-gnu'
         uses: actions/cache@v6
         with:
           path: |
@@ -88,9 +128,6 @@ jobs:
           key: ${{ runner.os }}-${{ matrix.target }}-py314-abi3-pip-${{ hashFiles('pyproject.toml') }}
           restore-keys: |
             ${{ runner.os }}-${{ matrix.target }}-py314-abi3-pip-
-
-      - name: Check formatting
-        run: cargo fmt --all -- --check
 
       - name: Run clippy
         if: matrix.target != 'aarch64-unknown-linux-gnu'
@@ -109,6 +146,7 @@ jobs:
         run: cross test --target ${{ matrix.target }} --verbose
 
       - name: Run Python binding tests
+        if: matrix.target != 'aarch64-unknown-linux-gnu'
         shell: bash
         run: |
           pip install uv
@@ -132,38 +170,47 @@ jobs:
         if: matrix.target == 'aarch64-unknown-linux-gnu'
         run: cross build --target ${{ matrix.target }} --verbose
 
-      - name: Check documentation
-        run: cargo doc --no-deps --document-private-items
-
-  build_wheels:
-    name: Build wheels on ${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, macos-latest]
+  test_macos_newest:
+    name: Test on aarch64-apple-darwin (newest macOS) / stable
+    if: inputs.mode == 'full'
+    runs-on: ${{ vars.MACOS_NEWEST_RUNNER || 'macos-26' }}
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref }}
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.10"
 
-      - name: Build wheels
-        uses: PyO3/maturin-action@v1
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
         with:
-          command: build
-          args: --release --locked --out dist
-          # Build universal2 wheels on macOS
-          target: ${{ runner.os == 'macOS' && 'universal2-apple-darwin' || '' }}
+          toolchain: stable
+          target: aarch64-apple-darwin
+          components: clippy
 
-      - name: Upload wheels
-        uses: actions/upload-artifact@v7
+      - name: Set up Python
+        uses: actions/setup-python@v7
         with:
-          name: ${{ inputs.artifact-prefix }}-wheels-${{ matrix.os }}
-          path: dist
-          if-no-files-found: error
+          python-version: "3.14"
+
+      - name: Run clippy
+        run: cargo clippy --target aarch64-apple-darwin -- -D warnings
+
+      - name: Run tests
+        run: cargo test --target aarch64-apple-darwin --verbose
+
+      - name: Run Python binding tests
+        shell: bash
+        run: |
+          pip install uv
+          uv venv --clear --python python
+          source .venv/bin/activate
+          uv pip install maturin pytest
+          rm -rf target/wheels
+          maturin build --release --locked --interpreter python
+          uv pip install target/wheels/*.whl
+          pytest tests/python/ -vv
+
+      - name: Build
+        run: cargo build --target aarch64-apple-darwin --verbose
 
   build_wheels_linux:
     name: Build manylinux wheels
@@ -190,65 +237,122 @@ jobs:
           path: dist
           if-no-files-found: error
 
-  test_wheels:
-    name: Test wheels on ${{ matrix.os }} / Python ${{ matrix.python-version }}
-    needs: [build_wheels, build_wheels_linux]
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest, macos-15, macos-latest]
-        python-version: ["3.10", "3.11", "3.12", "3.13", "3.14", "3.15"]
+  build_wheels_windows:
+    name: Build wheels on windows-latest
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref }}
       - uses: actions/setup-python@v7
         with:
-          python-version: ${{ matrix.python-version }}
+          python-version: "3.10"
 
+      - name: Build wheels
+        uses: PyO3/maturin-action@v1
+        with:
+          command: build
+          args: --release --locked --out dist
+
+      - name: Upload wheels
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ inputs.artifact-prefix }}-wheels-windows
+          path: dist
+          if-no-files-found: error
+
+  build_wheels_macos:
+    name: Build universal2 wheels on macOS
+    runs-on: ${{ vars.MACOS_WHEEL_BUILDER || 'macos-15-intel' }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.10"
+
+      - name: Build wheels
+        uses: PyO3/maturin-action@v1
+        with:
+          command: build
+          args: --release --locked --out dist
+          target: universal2-apple-darwin
+
+      - name: Upload wheels
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ inputs.artifact-prefix }}-wheels-macos
+          path: dist
+          if-no-files-found: error
+
+  test_wheels_linux:
+    name: Test wheels on Linux (Python 3.10-3.15)
+    needs: [build_wheels_linux]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
       - uses: actions/download-artifact@v8
         with:
-          pattern: ${{ inputs.artifact-prefix }}-wheels-*
+          name: ${{ inputs.artifact-prefix }}-wheels-linux
           path: dist
-          merge-multiple: true
-
-      - name: Cache python dependencies
-        if: runner.os != 'macOS'
-        uses: actions/cache@v6
+      - uses: ./.github/actions/test-wheels
         with:
-          path: |
-            .venv
-          key: ${{ runner.os }}-pip-${{ matrix.python-version }}-${{ hashFiles('pyproject.toml') }}
-          restore-keys: |
-            ${{ runner.os }}-pip-${{ matrix.python-version }}-
+          wheel-dir: dist
 
-      - name: Install wheel and test dependencies
-        shell: bash
-        run: |
-          pip install uv
-          uv venv --clear
-          if [ "$RUNNER_OS" == "Windows" ]; then
-            source .venv/Scripts/activate
-          else
-            source .venv/bin/activate
-          fi
-          uv pip install pytest
-          uv pip install simstring-rust --no-index --find-links dist/ --force-reinstall
+  test_wheels_windows:
+    name: Test wheels on Windows (Python 3.10-3.15)
+    needs: [build_wheels_windows]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: ${{ inputs.artifact-prefix }}-wheels-windows
+          path: dist
+      - uses: ./.github/actions/test-wheels
+        with:
+          wheel-dir: dist
 
-      - name: Run Python binding tests
-        shell: bash
-        run: |
-          if [ "$RUNNER_OS" == "Windows" ]; then
-            source .venv/Scripts/activate
-          else
-            source .venv/bin/activate
-          fi
-          pytest tests/python/ -vv
+  test_wheels_macos_arm64:
+    name: Test wheels on macOS arm64 (Python 3.10-3.15)
+    needs: [build_wheels_macos]
+    runs-on: ${{ vars.MACOS_ARM64_RUNNER || 'macos-15' }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: ${{ inputs.artifact-prefix }}-wheels-macos
+          path: dist
+      - uses: ./.github/actions/test-wheels
+        with:
+          wheel-dir: dist
+
+  test_wheels_macos_x86_64:
+    name: Test wheels on macOS x86_64 (Python 3.10-3.15)
+    if: inputs.mode == 'full'
+    needs: [build_wheels_macos]
+    runs-on: ${{ vars.MACOS_X86_64_RUNNER || 'macos-15-intel' }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: ${{ inputs.artifact-prefix }}-wheels-macos
+          path: dist
+      - uses: ./.github/actions/test-wheels
+        with:
+          wheel-dir: dist
 
   run-examples:
     name: Run Examples
-    needs: test
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7

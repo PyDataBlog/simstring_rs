@@ -24,6 +24,7 @@ jobs:
     with:
       ref: ${{ github.sha }}
       artifact-prefix: ci
+      mode: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'full' || 'pr' }}
 
   benchmark:
     name: Run Benchmarks
@@ -215,6 +216,7 @@ jobs:
     with:
       ref: ${{ needs.release-please.outputs.sha }}
       artifact-prefix: release
+      mode: full
 
   publish_to_test_pypi:
     name: Publish to TestPyPI

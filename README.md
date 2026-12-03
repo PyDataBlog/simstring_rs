@@ -220,6 +220,9 @@ contains breaking API changes.
   and environment **`testpypi`** on TestPyPI / **`pypi`** on PyPI. These environments
   use automatic publishing, with no required reviewers.
 - Provide `CARGO_REGISTRY_TOKEN` with permission to publish `simstring_rust`.
+- Optional repository variables `MACOS_ARM64_RUNNER`, `MACOS_NEWEST_RUNNER`,
+  `MACOS_WHEEL_BUILDER`, and `MACOS_X86_64_RUNNER` override the default macOS
+  runner labels (`macos-15`, `macos-26`, `macos-15-intel`) without editing workflows.
 
 ### Retrying publication
 

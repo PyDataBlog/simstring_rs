@@ -1,16 +1,21 @@
-use simstring_rust::Searcher;
 use simstring_rust::database::HashDb;
 use simstring_rust::extractors::CharacterNgrams;
 use simstring_rust::measures::Cosine;
+use simstring_rust::{Searcher, similarity};
 
 use std::sync::Arc;
 use std::time::Instant;
 
 fn main() {
     // 1. Setup
-    let feature_extractor = Arc::new(CharacterNgrams::new(2, "$"));
-    let mut db = HashDb::new(feature_extractor);
+    let feature_extractor = CharacterNgrams::new(2, "$");
     let measure = Cosine;
+
+    // Direct pairwise similarity without indexing
+    let pairwise = similarity("foo", "fooo", &feature_extractor, measure);
+    println!("Pairwise similarity('foo', 'fooo') = {pairwise:.4}");
+
+    let mut db = HashDb::new(Arc::new(feature_extractor));
 
     // 2. Indexing
     println!("Indexing strings...");

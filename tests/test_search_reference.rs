@@ -1,7 +1,7 @@
 use lasso::{Rodeo, Spur};
 use simstring_rust::{
     CharacterNgrams, Cosine, Database, Dice, ExactMatch, FeatureExtractor, HashDb, Jaccard,
-    Measure, Overlap, Searcher, WordNgrams,
+    Measure, Overlap, Searcher, WordNgrams, similarity,
 };
 use std::sync::Arc;
 
@@ -72,6 +72,15 @@ fn compare<M: Measure + Copy>(extractor: Arc<dyn FeatureExtractor>, measure: M) 
         "abababababababababababababababab",
     ]) {
         let query_features = extractor.features(query, &mut reference);
+        for (text, features) in corpus.iter().zip(&candidate_features) {
+            let expected_score = oracle(&measure, &query_features, features);
+            let direct_score = similarity(query, text, extractor.as_ref(), measure);
+            assert_eq!(
+                direct_score.to_bits(),
+                expected_score.to_bits(),
+                "pairwise mismatch for query={query:?}, candidate={text:?}"
+            );
+        }
         let mut thresholds = vec![f64::from_bits(1), 0.01, 0.3, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0];
         thresholds.extend(
             candidate_features

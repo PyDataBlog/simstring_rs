@@ -1,5 +1,6 @@
 import time
 
+from simstring_rust import similarity
 from simstring_rust.database import HashDb
 from simstring_rust.errors import SearchError
 from simstring_rust.extractors import CharacterNgrams, CustomExtractor
@@ -31,6 +32,9 @@ def main():
     # Options: Cosine(), Dice(), Jaccard(), Overlap(), ExactMatch()
     measure = Cosine()
     print("Using measure: Cosine()")
+
+    pairwise_score = similarity("apple", "apply", extractor=extractor, measure=measure)
+    print(f"Pairwise similarity('apple', 'apply') = {pairwise_score:.4f}")
 
     # 2. Indexing
     print("\n--- 2. Indexing strings ---")

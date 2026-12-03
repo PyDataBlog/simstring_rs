@@ -280,23 +280,89 @@ impl From<PersistenceError> for PyErr {
     }
 }
 
+fn extract_feature_extractor(extractor: &Bound<'_, PyAny>) -> PyResult<PyFeatureExtractor> {
+    if let Ok(char_ngram) = extractor.extract::<PyRef<PyCharacterNgrams>>() {
+        Ok(PyFeatureExtractor::Character(char_ngram.0.clone()))
+    } else if let Ok(word_ngram) = extractor.extract::<PyRef<PyWordNgrams>>() {
+        Ok(PyFeatureExtractor::Word(word_ngram.0.clone()))
+    } else if let Ok(custom) = extractor.extract::<PyRef<PyCustomExtractor>>() {
+        Ok(PyFeatureExtractor::Custom(custom.0.clone()))
+    } else {
+        Err(pyo3::exceptions::PyTypeError::new_err(
+            "Extractor must be CharacterNgrams, WordNgrams, or CustomExtractor",
+        ))
+    }
+}
+
+fn extract_measure(measure: &Bound<'_, PyAny>) -> PyResult<PyMeasure> {
+    if measure.is_instance_of::<PyCosine>() {
+        Ok(PyMeasure::Cosine)
+    } else if measure.is_instance_of::<PyDice>() {
+        Ok(PyMeasure::Dice)
+    } else if measure.is_instance_of::<PyExactMatch>() {
+        Ok(PyMeasure::ExactMatch)
+    } else if measure.is_instance_of::<PyJaccard>() {
+        Ok(PyMeasure::Jaccard)
+    } else if measure.is_instance_of::<PyOverlap>() {
+        Ok(PyMeasure::Overlap)
+    } else {
+        Err(pyo3::exceptions::PyTypeError::new_err(
+            "Measure must be one of Cosine, Dice, Jaccard, Overlap, ExactMatch",
+        ))
+    }
+}
+
+/// Computes the pairwise similarity between two strings using an explicit
+/// feature extractor and similarity measure.
+#[pyfunction]
+#[pyo3(signature = (first, second, extractor, measure))]
+fn similarity(
+    py: Python<'_>,
+    first: &str,
+    second: &str,
+    extractor: &Bound<'_, PyAny>,
+    measure: &Bound<'_, PyAny>,
+) -> PyResult<f64> {
+    let py_extractor = extract_feature_extractor(extractor)?;
+    let py_measure = extract_measure(measure)?;
+
+    match py_extractor {
+        PyFeatureExtractor::Character(extractor) => {
+            Ok(py.detach(|| crate::similarity(first, second, &extractor, py_measure)))
+        }
+        PyFeatureExtractor::Word(extractor) => {
+            Ok(py.detach(|| crate::similarity(first, second, &extractor, py_measure)))
+        }
+        PyFeatureExtractor::Custom(extractor) => {
+            let first_raw = extractor.collect_raw_features(first)?;
+            let second_raw = extractor.collect_raw_features(second)?;
+            Ok(py.detach(|| {
+                let mut interner = lasso::Rodeo::default();
+                let mut x = Vec::with_capacity(first_raw.len());
+                crate::extractors::visit_counted_features(&first_raw, &mut |feature| {
+                    x.push(interner.get_or_intern(feature));
+                });
+                x.sort_unstable();
+                x.dedup();
+
+                let mut y = Vec::with_capacity(second_raw.len());
+                crate::extractors::visit_counted_features(&second_raw, &mut |feature| {
+                    y.push(interner.get_or_intern(feature));
+                });
+                y.sort_unstable();
+                y.dedup();
+
+                py_measure.similarity(&x, &y)
+            }))
+        }
+    }
+}
+
 #[pymethods]
 impl PyHashDb {
     #[new]
     fn new(extractor: &Bound<'_, PyAny>) -> PyResult<Self> {
-        let py_feature_extractor =
-            if let Ok(char_ngram) = extractor.extract::<PyRef<PyCharacterNgrams>>() {
-                PyFeatureExtractor::Character(char_ngram.0.clone())
-            } else if let Ok(word_ngram) = extractor.extract::<PyRef<PyWordNgrams>>() {
-                PyFeatureExtractor::Word(word_ngram.0.clone())
-            } else if let Ok(custom) = extractor.extract::<PyRef<PyCustomExtractor>>() {
-                PyFeatureExtractor::Custom(custom.0.clone())
-            } else {
-                return Err(pyo3::exceptions::PyTypeError::new_err(
-                    "Extractor must be CharacterNgrams, WordNgrams, or CustomExtractor",
-                ));
-            };
-
+        let py_feature_extractor = extract_feature_extractor(extractor)?;
         let db = HashDb::new(Arc::new(py_feature_extractor));
         Ok(Self { db })
     }
@@ -341,21 +407,7 @@ struct PySearcher {
 impl PySearcher {
     #[new]
     fn new(db: Py<PyHashDb>, measure: &Bound<'_, PyAny>) -> PyResult<Self> {
-        let py_measure = if measure.is_instance_of::<PyCosine>() {
-            PyMeasure::Cosine
-        } else if measure.is_instance_of::<PyDice>() {
-            PyMeasure::Dice
-        } else if measure.is_instance_of::<PyExactMatch>() {
-            PyMeasure::ExactMatch
-        } else if measure.is_instance_of::<PyJaccard>() {
-            PyMeasure::Jaccard
-        } else if measure.is_instance_of::<PyOverlap>() {
-            PyMeasure::Overlap
-        } else {
-            return Err(pyo3::exceptions::PyTypeError::new_err(
-                "Measure must be one of Cosine, Dice, Jaccard, Overlap, ExactMatch",
-            ));
-        };
+        let py_measure = extract_measure(measure)?;
         Ok(Self {
             db,
             measure: py_measure,
@@ -404,6 +456,8 @@ impl PySearcher {
 
 #[pymodule]
 fn simstring_rust(py: Python, m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_function(wrap_pyfunction!(similarity, m)?)?;
+
     // Database submodule
     let database_module = PyModule::new(py, "database")?;
     database_module.add_class::<PyHashDb>()?;
@@ -423,6 +477,7 @@ fn simstring_rust(py: Python, m: &Bound<'_, PyModule>) -> PyResult<()> {
     measures_module.add_class::<PyJaccard>()?;
     measures_module.add_class::<PyOverlap>()?;
     measures_module.add_class::<PyExactMatch>()?;
+    measures_module.add_function(wrap_pyfunction!(similarity, &measures_module)?)?;
     m.add_submodule(&measures_module)?;
 
     // Searcher submodule

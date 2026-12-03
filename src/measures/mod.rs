@@ -5,7 +5,8 @@ mod jaccard;
 mod overlap;
 
 use crate::database::Database;
-use lasso::Spur;
+use crate::extractors::FeatureExtractor;
+use lasso::{Rodeo, Spur};
 
 /// Must be Send + Sync to be used in parallel search.
 pub trait Measure: Send + Sync {
@@ -36,6 +37,43 @@ impl<M: Measure + ?Sized> Measure for &M {
     fn similarity_from_counts(&self, x_len: usize, y_len: usize, common: usize) -> f64 {
         (**self).similarity_from_counts(x_len, y_len, common)
     }
+    fn similarity(&self, x: &[Spur], y: &[Spur]) -> f64 {
+        (**self).similarity(x, y)
+    }
+}
+
+/// Computes the direct pairwise similarity between `first` and `second` using
+/// `extractor` and `measure`.
+///
+/// Features are extracted, deduplicated, and scored with the same
+/// [`FeatureExtractor`] and [`Measure`] implementations used during database
+/// search, so scores match [`Searcher::ranked_search`](crate::Searcher::ranked_search)
+/// for the same inputs.
+///
+/// When both strings produce empty feature sets, the result follows the
+/// measure's [`Measure::similarity_from_counts`] convention (`0.0` for
+/// [`Cosine`]; `1.0` for [`Dice`], [`Jaccard`], [`Overlap`], and
+/// [`ExactMatch`]). When only one side is empty, all built-in measures return
+/// `0.0`.
+///
+/// # Example
+///
+/// ```
+/// use simstring_rust::{CharacterNgrams, Cosine, similarity};
+///
+/// let extractor = CharacterNgrams::new(3, "$");
+/// let score = similarity("first string", "second string", &extractor, Cosine);
+/// assert!((0.0..=1.0).contains(&score));
+/// ```
+pub fn similarity<E, M>(first: &str, second: &str, extractor: &E, measure: M) -> f64
+where
+    E: FeatureExtractor + ?Sized,
+    M: Measure,
+{
+    let mut interner = Rodeo::default();
+    let x = extractor.features(first, &mut interner);
+    let y = extractor.features(second, &mut interner);
+    measure.similarity(&x, &y)
 }
 
 // Size of the intersection of two sorted feature slices. Search never calls this (it

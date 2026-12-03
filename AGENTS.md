@@ -28,7 +28,7 @@ builds the Python package. The public Rust and Python APIs must remain aligned.
 | --- | --- |
 | `src/database/` | `Database` trait, `HashDb`, and snapshot persistence |
 | `src/extractors/` | `FeatureExtractor`, `CharacterNgrams`, and `WordNgrams` |
-| `src/measures/` | `Measure` plus the Cosine, Dice, Jaccard, Overlap, and Exact Match measures |
+| `src/measures/` | `Measure`, pairwise `similarity`, and Cosine, Dice, Jaccard, Overlap, and Exact Match measures |
 | `src/search.rs` | `Searcher`, candidate generation, overlap counting, and `SearchError` |
 | `src/python/mod.rs` | PyO3 classes and module layout |
 | `tests/test_search_reference.rs` | Brute-force reference checks for search and all measures |
@@ -108,8 +108,9 @@ document any intended change.
   least the threshold. `ranked_search` sorts by descending score, then ascending text;
   `search` sorts results alphabetically.
 - **Exact scores and boundaries:** scores must agree with the measure's
-  `similarity_from_counts` calculation, including results exactly at the threshold.
-  Floating-point pruning must not discard a boundary match.
+  `similarity_from_counts` calculation, including results exactly at the threshold and
+  direct pairwise `similarity(first, second, extractor, measure)` calls. Floating-point
+  pruning must not discard a boundary match.
 - **Thresholds:** valid thresholds are greater than `0.0` and at most `1.0`. Zero,
   negative values, values above `1.0`, NaN, and infinity return
   `SearchError::InvalidThreshold`; Python exposes this as `SearchError`.

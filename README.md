@@ -87,6 +87,38 @@ fn main() {
 }
 ```
 
+## Pairwise string similarity
+
+To compare two strings directly without building a database, call `similarity`
+with an explicit feature extractor and measure:
+
+```rust
+use simstring_rust::{CharacterNgrams, Cosine, similarity};
+
+let extractor = CharacterNgrams::new(3, "$");
+let score = similarity("first string", "second string", &extractor, Cosine);
+```
+
+```python
+from simstring_rust import similarity
+from simstring_rust.extractors import CharacterNgrams
+from simstring_rust.measures import Cosine
+
+score = similarity(
+    "first string",
+    "second string",
+    extractor=CharacterNgrams(3, "$"),
+    measure=Cosine(),
+)
+```
+
+`similarity` is also exported from `simstring_rust::measures` (Rust) and
+`simstring_rust.measures` (Python). It supports all built-in measures
+(`Cosine`, `Dice`, `Jaccard`, `Overlap`, `ExactMatch`) and extractors
+(`CharacterNgrams`, `WordNgrams`, custom Rust `FeatureExtractor`
+implementations, and Python `CustomExtractor`), producing scores consistent
+with `Searcher::ranked_search` and `Searcher::search`.
+
 ## Saving and loading databases
 
 Snapshots store the full index and its `CharacterNgrams` or `WordNgrams`

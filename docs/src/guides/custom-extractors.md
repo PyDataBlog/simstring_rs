@@ -95,11 +95,12 @@ custom = CustomExtractor(LowerBigrams())      # or drive HashDb with it
 
 Pass the `CustomExtractor` into `HashDb(...)` instead of `CharacterNgrams` and
 every insert/query will use it (note: databases backed by `CustomExtractor`
-cannot be saved with `HashDb.save_to_file`, which raises `TypeError`). Calling
-`CustomExtractor.apply` directly propagates errors from the wrapped callable. During database insertion or
-search, an error in the callable or its returned iterable prints the original
-traceback and raises `pyo3_runtime.PanicException` instead. This exception
-derives from `BaseException`, not `Exception`.
+cannot be saved with `HashDb.save_to_file`, which raises `TypeError`). Exceptions
+raised by the wrapped `apply` callable or its returned iterable propagate
+directly with their original exception type and message across
+`CustomExtractor.apply`, `HashDb.insert`, `Searcher.search`,
+`Searcher.ranked_search`, and `similarity`. If extraction fails during
+`HashDb.insert`, the database is left unchanged.
 
 ## When extractors change
 

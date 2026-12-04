@@ -31,6 +31,7 @@ Content pages of this guide:
 - [Concepts](concepts.md)
 - [Choosing measures and thresholds](guides/measures.md)
 - [Custom feature extractors](guides/custom-extractors.md)
+- [Saving and loading databases](guides/persistence.md)
 - [Performance and concurrency](guides/performance.md)
 - [Rust API reference](api/rust.md) and [Python API reference](api/python.md)
 - [Migration](migration.md) and the [FAQ](faq.md)

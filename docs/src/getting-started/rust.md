@@ -54,6 +54,6 @@ Both search methods return `Result<_, SearchError>`: an
 - Full signatures: [docs.rs/simstring_rust](https://docs.rs/simstring_rust).
   Cross-references such as duplicate insertion and clearing behavior are in
   [concepts](../concepts.md); saving and loading databases is covered in the
-  [README](https://github.com/PyDataBlog/simstring_rs#saving-and-loading-databases);
+  [persistence guide](../guides/persistence.md);
   the runnable setup lives in
   [`examples/basic.rs`](https://github.com/PyDataBlog/simstring_rs/blob/main/examples/basic.rs).

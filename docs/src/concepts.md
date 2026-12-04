@@ -46,7 +46,7 @@ things this design means:
 and restored with `HashDb::save_to_file` / `load_from_file`. Built-in
 extractors are supported; Rust custom extractors must opt in and Python custom
 extractors are unsupported. For details, see the
-[persistence documentation](https://github.com/PyDataBlog/simstring_rs#saving-and-loading-databases).
+[persistence guide](guides/persistence.md).
 Loading a raw corpus file directly is not supported yet
 ([issue #9](https://github.com/PyDataBlog/simstring_rs/issues/9)).
 

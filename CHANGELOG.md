@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.1](https://github.com/PyDataBlog/simstring_rs/compare/v0.7.0...v0.7.1) (2026-12-04)
+
+
+### Bug Fixes
+
+* **docs:** align README and package metadata with docs site ([#121](https://github.com/PyDataBlog/simstring_rs/issues/121)) ([165f6e8](https://github.com/PyDataBlog/simstring_rs/commit/165f6e86335c9a2d522b8b2857b5afa97ce2ac49))
+
 ## [0.7.0](https://github.com/PyDataBlog/simstring_rs/compare/v0.6.0...v0.7.0) (2026-12-03)
 
 

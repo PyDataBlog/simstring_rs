@@ -39,8 +39,9 @@ Every PR is checked with (see [`.github/workflows/test.yml`](.github/workflows/t
 | `cargo clippy -- -D warnings` | lints (doc comments included via `missing_docs`) |
 | `cargo test` | unit, integration, and doc tests |
 | `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --document-private-items` | docs build, broken links, missing docs |
+| `actionlint` | GitHub Actions workflow validation |
 | `maturin build --release --locked` + `pytest tests/python/ -vv` | Python bindings |
-| `cargo run --example basic` and `python examples/python_basic.py` | examples still run |
+| `cargo run --example basic`, `cargo run --example persistence`, and their Python equivalents | examples still run |
 
 Please run `cargo fmt --all`, `cargo test`, and the Python suite before
 pushing. Benchmarks cost extra CI time; they run separately on the `benchmark`
@@ -65,9 +66,9 @@ touches `docs/**` or `book.toml`, and deploys it to GitHub Pages on merges to
 
 ```
 src/lib.rs                crate root: re-exports and the user-facing overview
-src/database/             Database trait + HashDb (inverted index)
+src/database/             Database trait + HashDb (inverted index and snapshots)
 src/extractors/           FeatureExtractor trait, CharacterNgrams, WordNgrams
-src/measures/             Measure trait + Cosine, Dice, Jaccard, Overlap, ExactMatch
+src/measures/             Measure trait, pairwise similarity, Cosine, Dice, Jaccard, Overlap, ExactMatch
 src/search.rs             Searcher (CPMerge/ScanCount join)
 src/python/mod.rs         PyO3 bindings for the simstring-rust PyPI package
 tests/                    Rust integration tests (tests/python/ are pytest)
@@ -112,11 +113,12 @@ version.
 Ordinary merges update the proposed release and run CI. Registry publishing is
 driven by Release Please's `release_created` output.
 
-The [configuration](release-please-config.json) and manifest start from
-`v0.3.5-beta.1`. The `prerelease` versioning strategy with `prerelease: false`
-promotes beta/RC versions to stable versions. Subsequent versions follow
-Conventional Commits: `fix` and `perf` bump the patch, `feat` bumps the minor,
-and breaking changes bump the minor while the project is below `1.0.0`.
+The [configuration](release-please-config.json) and
+[manifest](.release-please-manifest.json) drive release versioning from the
+latest release. The `prerelease` versioning strategy with `prerelease: false`
+promotes beta/RC versions to stable versions. Versions follow Conventional
+Commits: `fix` and `perf` bump the patch, `feat` bumps the minor, and breaking
+changes bump the minor while the project is below `1.0.0`.
 
 ### Repository setup (maintainers only)
 
@@ -154,9 +156,10 @@ copy of the `simstring` binary is installed under that directory — remove
 `benches/.simstring_cpp/` to force a rebuild. Rust-specific benches:
 
 ```bash
-cargo bench --bench bench    # end-to-end corpus search
-cargo bench --bench micro    # search micro benchmarks (published numbers)
-cargo bench --bench insert   # insertion throughput
+cargo bench --bench bench       # end-to-end corpus search
+cargo bench --bench micro       # search micro benchmarks (published numbers)
+cargo bench --bench insert      # insertion throughput
+cargo bench --bench persistence -- unigrams  # snapshot save/load timings
 ```
 
 ## Getting help

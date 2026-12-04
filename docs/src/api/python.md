@@ -8,9 +8,10 @@ ship in the wheel, so `help(...)` mirrors this page.
 
 | Module | Contents |
 |---|---|
+| `simstring_rust` | `similarity` (root export) |
 | `simstring_rust.database` | `HashDb` |
 | `simstring_rust.extractors` | `CharacterNgrams`, `WordNgrams`, `CustomExtractor` |
-| `simstring_rust.measures` | `Cosine`, `Dice`, `ExactMatch`, `Jaccard`, `Overlap` |
+| `simstring_rust.measures` | `Cosine`, `Dice`, `ExactMatch`, `Jaccard`, `Overlap`, `similarity` |
 | `simstring_rust.searcher` | `Searcher` |
 | `simstring_rust.errors` | `SearchError` |
 
@@ -58,6 +59,30 @@ All are stateless constructors; call e.g. `Cosine()` and use the result as
 | `ExactMatch()` | `1.0` for identical feature sets, else `0.0` |
 | `Jaccard()` | `common / (x_len + y_len - common)` |
 | `Overlap()` | `common / min(x_len, y_len)` |
+
+## Pairwise similarity
+
+- `similarity(first: str, second: str, extractor, measure) -> float` —
+  exported from both `simstring_rust` and `simstring_rust.measures`. Scores
+  two strings directly without building a database, producing results
+  consistent with `Searcher.ranked_search`.
+- Accepts `CharacterNgrams`, `WordNgrams`, or `CustomExtractor` for
+  `extractor`, and any of the five built-in measure classes for `measure`;
+  invalid objects raise `TypeError`.
+- Releases the GIL during Rust scoring (after collecting Python features for
+  `CustomExtractor`).
+- Empty feature sets follow measure conventions: `Cosine()` returns `0.0` when
+  both sides are empty, while `Dice()`, `Jaccard()`, `Overlap()`, and
+  `ExactMatch()` return `1.0`. When only one side is empty, all built-in
+  measures return `0.0`.
+
+```python
+>>> from simstring_rust import similarity
+>>> from simstring_rust.extractors import CharacterNgrams
+>>> from simstring_rust.measures import Cosine
+>>> similarity("first string", "second string", CharacterNgrams(3, "$"), Cosine())
+0.48304589153964794
+```
 
 ## `simstring_rust.database.HashDb`
 

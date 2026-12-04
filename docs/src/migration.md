@@ -1,4 +1,4 @@
-# Migrating to 0.4.0 / 0.5.0
+# Migrating from 0.3 / 0.4
 
 Version `0.4.0` reorganized the Rust traits under a read-only query engine.
 The usual `HashDb` and `Searcher` call sites — and all Python signatures —
@@ -49,10 +49,16 @@ method intersects two sorted feature sets and delegates to
   posting index; implementations indexing by `Spur::into_usize()` can match
   its [performance](guides/performance.md) profile.
 
-## 0.5.0 highlights
+## Later releases (0.5.0–0.7.0)
 
-For completeness (no code changes required): overlap-join optimization that
-drops hashing in favor of a per-feature index, Python 3.15 support, and
-Wheel/CI polish. See the
+No breaking API changes were introduced after `0.4.0`. Highlights include:
+
+- **0.5.0**: overlap-join optimization dropping hashing in favor of a
+  per-feature index, Python 3.15 support, and wheel/CI polish.
+- **0.6.0**: versioned binary snapshots for `HashDb` (`save_to_file` /
+  `load_from_file`).
+- **0.7.0**: direct pairwise string `similarity` in Rust and Python.
+
+See the
 [changelog](https://github.com/PyDataBlog/simstring_rs/blob/main/CHANGELOG.md)
-for the exact list.
+for the complete list.

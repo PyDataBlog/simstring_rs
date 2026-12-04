@@ -27,6 +27,7 @@ and **Python package** [`simstring-rust`](https://pypi.org/project/simstring-rus
 - ✅ Thread-safe concurrent searches, in Rust and from Python
 - ✅ Five standard similarity measures: Dice, Jaccard, Cosine, Overlap, ExactMatch
 - ✅ Direct pairwise similarity with an explicit extractor and measure
+- ✅ Binary database snapshots (`save_to_file` / `load_from_file`) shared across Rust and Python
 - [ ] Building databases directly from text files
   ([issue #9](https://github.com/PyDataBlog/simstring_rs/issues/9))
 - [ ] MeCab-based tokenizer support ([issue #44](https://github.com/PyDataBlog/simstring_rs/issues/44))
@@ -40,7 +41,7 @@ Requires Rust 1.89 or newer (edition 2024). Python bindings support Python
 
 ```toml
 [dependencies]
-simstring_rust = "0.6.0"
+simstring_rust = "0.7.0"
 ```
 
 ### Python

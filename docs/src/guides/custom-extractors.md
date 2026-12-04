@@ -7,7 +7,7 @@ domain tokens, etc.
 
 ## The contract
 
-Implement the [`FeatureExtractor` trait](https://docs.rs/simstring_rust/trait.FeatureExtractor.html)
+Implement the [`FeatureExtractor` trait](https://docs.rs/simstring_rust/latest/simstring_rust/extractors/trait.FeatureExtractor.html)
 (exactly one required method):
 
 ```rust
@@ -67,7 +67,10 @@ Rules each implementation must follow:
 6. **`Send + Sync`.** Extractors are shared across parallel search threads.
 
 You may override `feature_count_hint` to pre-size storage (an under-estimate
-costs a reallocation; the default `0` is always safe).
+costs a reallocation; the default `0` is always safe). Custom Rust extractors
+cannot be saved in `HashDb` snapshots by default; if your wrapper produces the
+exact same features as a built-in extractor, you can opt in by overriding
+`persistence_config()`.
 
 ## In Python: `CustomExtractor`
 
@@ -91,8 +94,9 @@ custom = CustomExtractor(LowerBigrams())      # or drive HashDb with it
 ```
 
 Pass the `CustomExtractor` into `HashDb(...)` instead of `CharacterNgrams` and
-every insert/query will use it. Calling `CustomExtractor.apply` directly
-propagates errors from the wrapped callable. During database insertion or
+every insert/query will use it (note: databases backed by `CustomExtractor`
+cannot be saved with `HashDb.save_to_file`, which raises `TypeError`). Calling
+`CustomExtractor.apply` directly propagates errors from the wrapped callable. During database insertion or
 search, an error in the callable or its returned iterable prints the original
 traceback and raises `pyo3_runtime.PanicException` instead. This exception
 derives from `BaseException`, not `Exception`.

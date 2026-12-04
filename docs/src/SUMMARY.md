@@ -24,6 +24,6 @@
 
 # Appendix
 
-- [Migrating to 0.4.0 / 0.5.0](migration.md)
+- [Migrating from 0.3 / 0.4](migration.md)
 - [FAQ](faq.md)
 - [Contributing](contributing.md)

@@ -17,11 +17,12 @@
 //! | [`Overlap`]   | `c / min(x, y)`            | smaller set fully contained |
 //! | [`ExactMatch`]| `1.0` or `0.0`             | feature sets are equal      |
 //!
-//! Similarity with an empty query is measure-specific: [`Dice`], [`Jaccard`],
-//! and [`Overlap`] score two empty sets as `1.0` (`x == y == c == 0`), whereas
-//! [`Cosine`] scores any empty side as `0.0`. In practice search already
-//! returns no results for a query without features, so these conventions only
-//! surface when calling [`Measure::similarity`] directly.
+//! Similarity with an empty feature set is measure-specific: [`Dice`],
+//! [`Jaccard`], [`Overlap`], and [`ExactMatch`] score two empty sets as `1.0`
+//! (`x == y == c == 0`), whereas [`Cosine`] scores any empty side as `0.0` (and
+//! all built-ins return `0.0` when only one side is empty). In search, a query
+//! without features matches nothing, so these conventions surface when calling
+//! [`similarity`] or [`Measure::similarity`] directly.
 
 mod cosine;
 mod dice;

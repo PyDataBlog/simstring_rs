@@ -16,10 +16,20 @@ intersection of the query's set against each candidate's set. With
 | `ExactMatch` | `1.0` iff x == y and c == x | membership probe, no fuzzy scoring |
 
 All scored results satisfy `0.0 <= score <= 1.0`. The built-ins differ on
-empty inputs: `Dice`, `Jaccard`, and `Overlap` call two empty sets `1.0`,
-while `Cosine` scores any empty side `0.0`. In practice a query without
-features matches nothing, so those conventions only surface when calling
+empty feature sets: `Dice`, `Jaccard`, `Overlap`, and `ExactMatch` score two
+empty sets as `1.0`, while `Cosine` scores any empty side as `0.0` (and all
+built-ins return `0.0` when only one side is empty). In search, a query
+without features matches nothing, so these conventions surface when calling
+pairwise `similarity(first, second, extractor, measure)` (Rust or Python) or
 `Measure::similarity` directly (Rust).
+
+## Direct pairwise scoring
+
+If you only need the score between two strings without indexing a corpus, call
+`similarity` with an explicit extractor and measure (`simstring_rust::similarity`
+in Rust; `simstring_rust.similarity` or `simstring_rust.measures.similarity` in
+Python). It uses the same feature extraction and scoring logic as
+`Searcher::ranked_search`.
 
 ## Rule-of-thumb triage
 

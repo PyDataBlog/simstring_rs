@@ -40,9 +40,10 @@ infinity) raise
 
 | Module | Contents |
 |---|---|
+| `simstring_rust` | `similarity` (direct pairwise scoring) |
 | `simstring_rust.database` | `HashDb` |
 | `simstring_rust.extractors` | `CharacterNgrams`, `WordNgrams`, `CustomExtractor` |
-| `simstring_rust.measures` | `Cosine`, `Dice`, `ExactMatch`, `Jaccard`, `Overlap` |
+| `simstring_rust.measures` | `Cosine`, `Dice`, `ExactMatch`, `Jaccard`, `Overlap`, `similarity` |
 | `simstring_rust.searcher` | `Searcher` |
 | `simstring_rust.errors` | `SearchError` |
 

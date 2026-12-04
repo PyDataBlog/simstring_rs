@@ -64,6 +64,11 @@
 //! Alpha must satisfy `0.0 < alpha <= 1.0` or both methods return
 //! [`SearchError::InvalidThreshold`].
 //!
+//! To compare two strings directly without indexing a database, call
+//! [`similarity`] with an explicit extractor and measure. Built-in [`HashDb`]
+//! indexes can also be saved and restored via
+//! [`HashDb::save_to_file`] and [`HashDb::load_from_file`].
+//!
 //! # Python bindings
 //!
 //! The same functionality ships as the `simstring-rust` package on PyPI

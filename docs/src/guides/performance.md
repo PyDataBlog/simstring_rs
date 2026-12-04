@@ -73,6 +73,7 @@ than several partial ones to reuse the shared feature space.
 ## Related reading
 
 - [Custom extractors](custom-extractors.md) for feature-price considerations.
-- `benches/bench.rs`, `benches/micro.rs`, `benches/insert.rs` for
-  benchmark methodologies; `benches/run_benches.py` cross-compares against
-  Python, Julia, Ruby, and C++ implementations of SimString.
+- `benches/bench.rs`, `benches/micro.rs`, `benches/insert.rs`, and
+  `benches/persistence.rs` for benchmark methodologies; `benches/run_benches.py`
+  cross-compares against Python, Julia, Ruby, and C++ implementations of
+  SimString.

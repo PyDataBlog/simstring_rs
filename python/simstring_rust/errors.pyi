@@ -1,0 +1,3 @@
+__all__ = ["SearchError"]
+
+class SearchError(ValueError): ...

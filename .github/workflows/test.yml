@@ -164,6 +164,15 @@ jobs:
           uv pip install target/wheels/*.whl
           pytest tests/python/ -vv
 
+      - name: Validate Python type stubs
+        if: matrix.target == 'x86_64-unknown-linux-gnu'
+        shell: bash
+        run: |
+          source .venv/bin/activate
+          uv pip install mypy
+          mypy --strict tests/python/typing_smoke.py
+          python -m mypy.stubtest simstring_rust --allowlist tests/python/stubtest_allowlist.txt
+
       - name: Build
         if: matrix.target != 'aarch64-unknown-linux-gnu'
         run: cargo build --target ${{ matrix.target }} --verbose

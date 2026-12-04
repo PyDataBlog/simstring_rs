@@ -1,0 +1,4 @@
+# PyO3 includes "__doc__" in module __all__ when m.add("__doc__", ...) is used.
+simstring_rust(\..+)?\.__all__
+# Internal compiled extension module re-exported by simstring_rust/__init__.py.
+simstring_rust\.simstring_rust

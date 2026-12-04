@@ -238,16 +238,15 @@ jobs:
           pattern: release-wheels-*
           path: dist
           merge-multiple: true
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.14"
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v7
       - name: Publish to TestPyPI
-        uses: PyO3/maturin-action@v1
-        env:
-          MATURIN_REPOSITORY_URL: https://test.pypi.org/legacy/
-        with:
-          command: upload
-          args: --non-interactive --skip-existing dist/*.whl
+        run: >-
+          uv publish
+          --publish-url https://test.pypi.org/legacy/
+          --check-url https://test.pypi.org/simple/
+          --trusted-publishing always
+          dist/*.whl
 
   publish_to_pypi:
     name: Publish to PyPI
@@ -269,16 +268,15 @@ jobs:
           pattern: release-wheels-*
           path: dist
           merge-multiple: true
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.14"
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v7
       - name: Publish to PyPI
-        uses: PyO3/maturin-action@v1
-        env:
-          MATURIN_REPOSITORY_URL: https://upload.pypi.org/legacy/
-        with:
-          command: upload
-          args: --non-interactive --skip-existing dist/*.whl
+        run: >-
+          uv publish
+          --publish-url https://upload.pypi.org/legacy/
+          --check-url https://pypi.org/simple/
+          --trusted-publishing always
+          dist/*.whl
 
   publish:
     name: Publish to crates.io

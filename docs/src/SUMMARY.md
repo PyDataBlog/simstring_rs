@@ -15,6 +15,7 @@
 
 - [Choosing a similarity measure and threshold](guides/measures.md)
 - [Writing a custom feature extractor](guides/custom-extractors.md)
+- [Saving and loading databases](guides/persistence.md)
 - [Performance and concurrency](guides/performance.md)
 
 # Reference

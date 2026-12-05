@@ -60,8 +60,9 @@ builds the Python package. The public Rust and Python APIs must remain aligned.
   `.release-please-manifest.json`; Release Please owns them. Let Cargo update
   `Cargo.lock` when dependencies change, and do not edit `BENCHMARKS.md` because CI
   generates it.
-- Treat `tests/fixtures/persistence_v1_*.hex` as compatibility contracts. Do not
-  regenerate them to make a test pass; a format change needs a new version and fixtures.
+- Treat `tests/fixtures/persistence_v*_*.hex` as compatibility contracts. Do not
+  regenerate them to make a test pass; a format change needs a new version and
+  fixtures.
 - If the required behavior is ambiguous and cannot be resolved from the README, tests,
   or issue, state the assumption or ask instead of inventing public behavior.
 - Never claim a command or test passed unless it was run successfully.

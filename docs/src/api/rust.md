@@ -8,7 +8,7 @@ to that reference.
 ## Crate root re-exports
 
 ```rust
-use simstring_rust::database::{Database, HashDb, PersistenceError};
+use simstring_rust::database::{Database, FeatureId, FeatureInterner, HashDb, PersistenceError};
 use simstring_rust::extractors::{CharacterNgrams, ExtractorConfig, FeatureExtractor, WordNgrams};
 use simstring_rust::measures::{Cosine, Dice, ExactMatch, Jaccard, Measure, Overlap, similarity};
 use simstring_rust::search::{SearchError, Searcher};
@@ -22,7 +22,7 @@ index: string `i` on insert refers to `HashDb.strings[i]` until `clear()`.
 
 | Module | Items |
 |---|---|
-| [`database`](https://docs.rs/simstring_rust/simstring_rust/database/index.html) | `Database` trait (storage contract), `HashDb` (in-memory inverted index with `save_to_file` / `load_from_file`), `PersistenceError` |
+| [`database`](https://docs.rs/simstring_rust/simstring_rust/database/index.html) | `Database` trait (storage contract), `FeatureId`, `FeatureInterner`, `HashDb` (in-memory inverted index with `save_to_file` / `load_from_file`), `PersistenceError` |
 | [`extractors`](https://docs.rs/simstring_rust/simstring_rust/extractors/index.html) | `FeatureExtractor` trait, `CharacterNgrams`, `WordNgrams`, `ExtractorConfig` |
 | [`measures`](https://docs.rs/simstring_rust/simstring_rust/measures/index.html) | `Measure` trait, pairwise `similarity`, plus `Cosine`, `Dice`, `ExactMatch`, `Jaccard`, `Overlap` |
 | [`search`](https://docs.rs/simstring_rust/simstring_rust/search/index.html) | `Searcher` over `&dyn Database` and `SearchError::InvalidThreshold` |

@@ -1,12 +1,11 @@
-use lasso::{Rodeo, Spur};
 use simstring_rust::{
-    CharacterNgrams, Cosine, Database, Dice, ExactMatch, FeatureExtractor, HashDb, Jaccard,
-    Measure, Overlap, Searcher, WordNgrams, similarity,
+    CharacterNgrams, Cosine, Database, Dice, ExactMatch, FeatureExtractor, FeatureId,
+    FeatureInterner, HashDb, Jaccard, Measure, Overlap, Searcher, WordNgrams, similarity,
 };
 use std::sync::Arc;
 
 /// Multiset intersection size, independent of the library's implementation.
-fn common(x: &[Spur], y: &[Spur]) -> usize {
+fn common(x: &[FeatureId], y: &[FeatureId]) -> usize {
     let mut y = y.to_vec();
     x.iter()
         .filter(|f| {
@@ -18,7 +17,7 @@ fn common(x: &[Spur], y: &[Spur]) -> usize {
         .count()
 }
 
-fn oracle<M: Measure>(measure: &M, x: &[Spur], y: &[Spur]) -> f64 {
+fn oracle<M: Measure>(measure: &M, x: &[FeatureId], y: &[FeatureId]) -> f64 {
     let score = measure.similarity_from_counts(x.len(), y.len(), common(x, y));
     assert_eq!(measure.similarity(x, y).to_bits(), score.to_bits());
     score
@@ -49,7 +48,7 @@ fn compare<M: Measure + Copy>(extractor: Arc<dyn FeatureExtractor>, measure: M) 
         }
     }
     let mut db = HashDb::new(Arc::clone(&extractor));
-    let mut reference = Rodeo::default();
+    let mut reference = FeatureInterner::new();
     let candidate_features: Vec<_> = corpus
         .iter()
         .map(|text| {
@@ -131,7 +130,7 @@ fn parallel_size_buckets_preserve_duplicates() {
     }
     let searcher = Searcher::new(&db, Cosine);
     let mut expected = Vec::new();
-    let mut interner = Rodeo::default();
+    let mut interner = FeatureInterner::new();
     let extractor = CharacterNgrams::default();
     let query = extractor.features("aaaa", &mut interner);
     for text in corpus {

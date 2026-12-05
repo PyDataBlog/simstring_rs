@@ -24,8 +24,11 @@ def assert_searches_equal(expected, actual):
     ("character", CharacterNgrams(3, "🍕!")),
     ("word", WordNgrams(2, ",", "#")),
 ])
-def test_shared_fixtures_roundtrip_and_mutation(tmp_path, name, extractor):
-    fixture = Path(__file__).parents[1] / "fixtures" / f"persistence_v1_{name}.hex"
+@pytest.mark.parametrize("version", [1, 2])
+def test_shared_fixtures_roundtrip_and_mutation(tmp_path, name, extractor, version):
+    fixtures_dir = Path(__file__).parents[1] / "fixtures"
+    fixture = fixtures_dir / f"persistence_v{version}_{name}.hex"
+    v2_data = bytes.fromhex((fixtures_dir / f"persistence_v2_{name}.hex").read_text())
     data = bytes.fromhex(fixture.read_text())
     (tmp_path / "fixture.bin").write_bytes(data)
     restored = HashDb.load_from_file(tmp_path, Path("fixture.bin"))
@@ -36,9 +39,11 @@ def test_shared_fixtures_roundtrip_and_mutation(tmp_path, name, extractor):
     assert len(restored) == len(expected)
     assert_searches_equal(expected, restored)
     expected.save_to_file(str(tmp_path), "generated.bin")
-    assert (tmp_path / "generated.bin").read_bytes() == data
+    assert (tmp_path / "generated.bin").read_bytes() == v2_data
     restored.save_to_file(tmp_path, "restored.bin")
-    assert (tmp_path / "restored.bin").read_bytes() == data
+    assert (tmp_path / "restored.bin").read_bytes() == v2_data
+    if version == 1:
+        assert (tmp_path / "restored.bin").read_bytes() != data
     for db in [expected, restored]:
         db.insert("unseen 🦀")
     assert_searches_equal(expected, restored)
@@ -88,11 +93,12 @@ def test_corrupt_and_future_snapshots(tmp_path):
     path.write_bytes(damaged)
     with pytest.raises(ValueError, match="checksum"):
         HashDb.load_from_file(tmp_path, "db.bin")
-    damaged = bytearray(original)
-    damaged[8:12] = (99).to_bytes(4, "little")
-    path.write_bytes(damaged)
-    with pytest.raises(ValueError, match="version: 99"):
-        HashDb.load_from_file(tmp_path, "db.bin")
+    for version in [0, 3, 99]:
+        damaged = bytearray(original)
+        damaged[8:12] = version.to_bytes(4, "little")
+        path.write_bytes(damaged)
+        with pytest.raises(ValueError, match=f"version: {version}"):
+            HashDb.load_from_file(tmp_path, "db.bin")
 
 
 def test_custom_extractor_preserves_destination(tmp_path):

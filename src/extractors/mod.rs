@@ -77,7 +77,7 @@
 mod character_ngrams;
 mod word_ngrams;
 
-use lasso::{Rodeo, Spur};
+use crate::database::{FeatureId, FeatureInterner};
 use rustc_hash::FxHashMap;
 
 /// Configuration for restoring an extractor supported by database snapshots.
@@ -152,7 +152,7 @@ pub trait FeatureExtractor: Send + Sync {
     }
 
     /// Extracts features for insertion, sorted by interned ID.
-    fn features(&self, text: &str, interner: &mut Rodeo) -> Vec<Spur> {
+    fn features(&self, text: &str, interner: &mut FeatureInterner) -> Vec<FeatureId> {
         let mut features = Vec::with_capacity(self.feature_count_hint(text));
         self.visit_features(text, &mut |feature| {
             features.push(interner.get_or_intern(feature));

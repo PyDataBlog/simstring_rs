@@ -1,5 +1,4 @@
-use lasso::Rodeo;
-use simstring_rust::{CharacterNgrams, FeatureExtractor, WordNgrams};
+use simstring_rust::{CharacterNgrams, FeatureExtractor, FeatureInterner, WordNgrams};
 
 #[test]
 fn character_fast_paths_match_character_window_reference() {
@@ -29,7 +28,7 @@ fn character_fast_paths_match_character_window_reference() {
 
 #[test]
 fn test_character_ngrams_basic() {
-    let mut interner = Rodeo::default();
+    let mut interner = FeatureInterner::new();
     let extractor = CharacterNgrams::new(2, "$");
     let features = extractor.features("test", &mut interner);
     let resolved_features: Vec<String> = features
@@ -42,7 +41,7 @@ fn test_character_ngrams_basic() {
 
 #[test]
 fn test_character_ngrams_with_repetition() {
-    let mut interner = Rodeo::default();
+    let mut interner = FeatureInterner::new();
     let extractor = CharacterNgrams::new(2, "$");
     let features = extractor.features("abab", &mut interner);
     let resolved_features: Vec<String> = features
@@ -55,7 +54,7 @@ fn test_character_ngrams_with_repetition() {
 
 #[test]
 fn test_character_ngrams_different_n_and_marker() {
-    let mut interner = Rodeo::default();
+    let mut interner = FeatureInterner::new();
     let extractor = CharacterNgrams::new(3, "#");
     let features = extractor.features("rust", &mut interner);
     let resolved_features: Vec<String> = features
@@ -68,7 +67,7 @@ fn test_character_ngrams_different_n_and_marker() {
 
 #[test]
 fn test_character_ngrams_edge_cases() {
-    let mut interner = Rodeo::default();
+    let mut interner = FeatureInterner::new();
     let extractor_n0 = CharacterNgrams::new(0, "$");
     assert!(extractor_n0.features("test", &mut interner).is_empty());
 
@@ -92,7 +91,7 @@ fn test_character_ngrams_edge_cases() {
 
 #[test]
 fn test_uniquify_logic_with_complex_repetition() {
-    let mut interner = Rodeo::default();
+    let mut interner = FeatureInterner::new();
     let extractor = CharacterNgrams::new(2, "$");
     let features = extractor.features("aaaa", &mut interner);
     let resolved_features: Vec<String> = features
@@ -105,7 +104,7 @@ fn test_uniquify_logic_with_complex_repetition() {
 
 #[test]
 fn test_character_trigrams_prepress() {
-    let mut interner = Rodeo::default();
+    let mut interner = FeatureInterner::new();
     let extractor = CharacterNgrams::new(3, "$");
     let features = extractor.features("prepress", &mut interner);
     let resolved_features: Vec<String> = features
@@ -124,7 +123,7 @@ mod word_ngrams_tests {
 
     #[test]
     fn test_word_ngram_default_behavior() {
-        let mut interner = Rodeo::default();
+        let mut interner = FeatureInterner::new();
         let extractor = WordNgrams::default(); // n=2, splitter=" ", padder=" "
         let features = extractor.features("a b", &mut interner);
         let resolved: Vec<String> = features
@@ -138,7 +137,7 @@ mod word_ngrams_tests {
 
     #[test]
     fn test_word_ngram_single_word() {
-        let mut interner = Rodeo::default();
+        let mut interner = FeatureInterner::new();
         let extractor = WordNgrams::new(2, " ", "-");
         let features = extractor.features("word", &mut interner);
         let resolved: Vec<String> = features
@@ -151,7 +150,7 @@ mod word_ngrams_tests {
 
     #[test]
     fn test_word_ngram_simple_sentence() {
-        let mut interner = Rodeo::default();
+        let mut interner = FeatureInterner::new();
         let extractor = WordNgrams::new(3, " ", "<PAD>");
         let features = extractor.features("this is a simple test", &mut interner);
         let resolved: Vec<String> = features
@@ -170,7 +169,7 @@ mod word_ngrams_tests {
 
     #[test]
     fn test_word_ngram_really_really() {
-        let mut interner = Rodeo::default();
+        let mut interner = FeatureInterner::new();
         let extractor = WordNgrams::new(2, " ", "$");
         let s = "You are a really really really cool dude 😄🍕";
         let features = extractor.features(s, &mut interner);
@@ -195,7 +194,7 @@ mod word_ngrams_tests {
 
     #[test]
     fn test_word_ngram_edge_cases() {
-        let mut interner = Rodeo::default();
+        let mut interner = FeatureInterner::new();
         let extractor = WordNgrams::new(2, " ", "$");
         let features_empty = extractor.features("", &mut interner);
         let resolved_empty: Vec<String> = features_empty
@@ -214,7 +213,7 @@ mod word_ngrams_tests {
 
     #[test]
     fn test_word_ngram_parameterized_cases() {
-        let mut interner = Rodeo::default();
+        let mut interner = FeatureInterner::new();
 
         // Case 1: n=2, input="abcd", splitter=" ", padder=" "
         let extractor_case1 = WordNgrams::new(2, " ", " ");
@@ -264,7 +263,7 @@ fn test_character_ngrams_input_shorter_than_n() {
     // For any n >= 2, the padding ensures total_len >= n.
 
     let extractor = CharacterNgrams::new(1, "$");
-    let mut interner = Rodeo::default();
+    let mut interner = FeatureInterner::new();
 
     // "" -> len 0. n=1. padding=0. total_len=0. 0 < 1.
     let features = extractor.features("", &mut interner);
@@ -277,7 +276,7 @@ fn test_character_ngrams_input_shorter_than_n() {
 #[test]
 fn test_word_ngrams_n_zero() {
     let extractor = WordNgrams::new(0, " ", "#");
-    let mut interner = Rodeo::default();
+    let mut interner = FeatureInterner::new();
 
     let features = extractor.features("hello world", &mut interner);
     assert!(features.is_empty(), "Features should be empty when n=0");

@@ -657,11 +657,28 @@ struct PySearcher {
     measure: PyMeasure,
 }
 
-fn map_search_error(error: RustSearchError) -> PyErr {
-    match error {
-        RustSearchError::InvalidThreshold(val) => {
-            SearchError::new_err(format!("Invalid threshold: {val}"))
+impl From<RustSearchError> for PyErr {
+    fn from(error: RustSearchError) -> Self {
+        match error {
+            RustSearchError::InvalidThreshold(val) => {
+                SearchError::new_err(format!("Invalid threshold: {val}"))
+            }
         }
+    }
+}
+
+impl PySearcher {
+    fn collect_custom_features(
+        &self,
+        py: Python<'_>,
+        query_string: &str,
+        alpha: f64,
+    ) -> PyResult<Option<Vec<String>>> {
+        let Some(custom) = self.db.borrow(py).custom_extractor.clone() else {
+            return Ok(None);
+        };
+        crate::search::validate_threshold(alpha)?;
+        Ok(Some(custom.collect_raw_features(py, query_string)?))
     }
 }
 
@@ -696,24 +713,14 @@ impl PySearcher {
         query_string: &str,
         alpha: f64,
     ) -> PyResult<Vec<String>> {
-        let custom = self.db.borrow(py).custom_extractor.clone();
-        if let Some(custom) = custom {
-            crate::search::validate_threshold(alpha).map_err(map_search_error)?;
-            let raw_features = custom.collect_raw_features(py, query_string)?;
-            let db_borrow = self.db.borrow(py);
-            let searcher = RustSearcher::new(&db_borrow.db, self.measure);
-            let results = py
-                .detach(|| searcher.search_with_raw_features(&raw_features, alpha))
-                .map_err(map_search_error)?;
-            Ok(results.into_iter().map(|s| s.to_string()).collect())
-        } else {
-            let db_borrow = self.db.borrow(py);
-            let searcher = RustSearcher::new(&db_borrow.db, self.measure);
-            let results = py
-                .detach(|| searcher.search(query_string, alpha))
-                .map_err(map_search_error)?;
-            Ok(results.into_iter().map(|s| s.to_string()).collect())
-        }
+        let raw_features = self.collect_custom_features(py, query_string, alpha)?;
+        let db_borrow = self.db.borrow(py);
+        let searcher = RustSearcher::new(&db_borrow.db, self.measure);
+        let results = py.detach(|| match raw_features.as_deref() {
+            Some(raw) => searcher.search_with_raw_features(raw, alpha),
+            None => searcher.search(query_string, alpha),
+        })?;
+        Ok(results.into_iter().map(|s| s.to_string()).collect())
     }
 
     /// Returns ``(string, score)`` pairs sorted from the most to the least
@@ -734,30 +741,17 @@ impl PySearcher {
         query_string: &str,
         alpha: f64,
     ) -> PyResult<Vec<(String, f64)>> {
-        let custom = self.db.borrow(py).custom_extractor.clone();
-        if let Some(custom) = custom {
-            crate::search::validate_threshold(alpha).map_err(map_search_error)?;
-            let raw_features = custom.collect_raw_features(py, query_string)?;
-            let db_borrow = self.db.borrow(py);
-            let searcher = RustSearcher::new(&db_borrow.db, self.measure);
-            let results = py
-                .detach(|| searcher.ranked_search_with_raw_features(&raw_features, alpha))
-                .map_err(map_search_error)?;
-            Ok(results
-                .into_iter()
-                .map(|(s, score)| (s.to_string(), score))
-                .collect())
-        } else {
-            let db_borrow = self.db.borrow(py);
-            let searcher = RustSearcher::new(&db_borrow.db, self.measure);
-            let results = py
-                .detach(|| searcher.ranked_search(query_string, alpha))
-                .map_err(map_search_error)?;
-            Ok(results
-                .into_iter()
-                .map(|(s, score)| (s.to_string(), score))
-                .collect())
-        }
+        let raw_features = self.collect_custom_features(py, query_string, alpha)?;
+        let db_borrow = self.db.borrow(py);
+        let searcher = RustSearcher::new(&db_borrow.db, self.measure);
+        let results = py.detach(|| match raw_features.as_deref() {
+            Some(raw) => searcher.ranked_search_with_raw_features(raw, alpha),
+            None => searcher.ranked_search(query_string, alpha),
+        })?;
+        Ok(results
+            .into_iter()
+            .map(|(s, score)| (s.to_string(), score))
+            .collect())
     }
 }
 

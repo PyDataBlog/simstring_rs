@@ -36,6 +36,14 @@ class MidIteratorFailingExtractor:
         return gen()
 
 
+FAILING_CASES = [
+    (CallbackFailingExtractor, ValueError),
+    (CallbackFailingExtractor, RuntimeError),
+    (MidIteratorFailingExtractor, ValueError),
+    (MidIteratorFailingExtractor, RuntimeError),
+]
+
+
 def test_custom_extractor_missing_apply():
     class BadExtractor:
         pass
@@ -54,52 +62,22 @@ def test_custom_extractor_apply_propagates_exceptions():
         iter_ext.apply("bad")
 
 
-@pytest.mark.parametrize(
-    ("extractor_factory", "exc_cls", "expected_msg"),
-    [
-        (
-            lambda: CallbackFailingExtractor("bad", ValueError, "insert cb"),
-            ValueError,
-            "insert cb: bad",
-        ),
-        (
-            lambda: CallbackFailingExtractor("bad", RuntimeError, "insert rt"),
-            RuntimeError,
-            "insert rt: bad",
-        ),
-        (
-            lambda: MidIteratorFailingExtractor("bad", ValueError, "insert iter"),
-            ValueError,
-            "insert iter: bad",
-        ),
-        (
-            lambda: MidIteratorFailingExtractor("bad", RuntimeError, "insert iter rt"),
-            RuntimeError,
-            "insert iter rt: bad",
-        ),
-    ],
-)
-def test_insert_propagates_exception_without_mutating_db(
-    extractor_factory, exc_cls, expected_msg
-):
-    extractor = CustomExtractor(extractor_factory())
+@pytest.mark.parametrize(("extractor_cls", "exc_cls"), FAILING_CASES)
+def test_insert_propagates_exception_without_mutating_db(extractor_cls, exc_cls):
+    extractor = CustomExtractor(extractor_cls("bad", exc_cls, "insert failed"))
     db = HashDb(extractor)
     db.insert("alpha beta")
     searcher = Searcher(db, Cosine())
 
-    try:
+    with pytest.raises(exc_cls, match="insert failed: bad"):
         db.insert("bad")
-        pytest.fail(f"Expected {exc_cls.__name__} to be raised")
-    except exc_cls as exc:
-        assert expected_msg in str(exc)
 
     # Database must be completely unchanged: no partial string or posting inserted.
     assert len(db) == 1
     assert db.strings() == ["alpha beta"]
     assert searcher.search("alpha beta", 1.0) == ["alpha beta"]
-    assert searcher.search("ok_prefix", 0.1) == ["alpha beta"] if isinstance(
-        extractor_factory(), MidIteratorFailingExtractor
-    ) else searcher.search("ok_prefix", 0.1) == []
+    expected = ["alpha beta"] if extractor_cls is MidIteratorFailingExtractor else []
+    assert searcher.search("ok_prefix", 0.1) == expected
 
     # Subsequent valid inserts still work normally.
     db.insert("gamma delta")
@@ -123,50 +101,18 @@ def test_insert_mid_iterator_failure_on_empty_db_leaves_db_empty():
     assert searcher.search("ok_prefix", 0.1) == []
 
 
-@pytest.mark.parametrize(
-    ("extractor_factory", "exc_cls", "expected_msg"),
-    [
-        (
-            lambda: CallbackFailingExtractor("bad", ValueError, "search cb"),
-            ValueError,
-            "search cb: bad",
-        ),
-        (
-            lambda: CallbackFailingExtractor("bad", RuntimeError, "search rt"),
-            RuntimeError,
-            "search rt: bad",
-        ),
-        (
-            lambda: MidIteratorFailingExtractor("bad", ValueError, "search iter"),
-            ValueError,
-            "search iter: bad",
-        ),
-        (
-            lambda: MidIteratorFailingExtractor("bad", RuntimeError, "search iter rt"),
-            RuntimeError,
-            "search iter rt: bad",
-        ),
-    ],
-)
-def test_search_and_ranked_search_propagate_exceptions(
-    extractor_factory, exc_cls, expected_msg
-):
-    extractor = CustomExtractor(extractor_factory())
+@pytest.mark.parametrize(("extractor_cls", "exc_cls"), FAILING_CASES)
+def test_search_and_ranked_search_propagate_exceptions(extractor_cls, exc_cls):
+    extractor = CustomExtractor(extractor_cls("bad", exc_cls, "search failed"))
     db = HashDb(extractor)
     db.insert("alpha beta")
     searcher = Searcher(db, Cosine())
 
-    try:
+    with pytest.raises(exc_cls, match="search failed: bad"):
         searcher.search("bad", 0.5)
-        pytest.fail(f"Expected {exc_cls.__name__} to be raised by search")
-    except exc_cls as exc:
-        assert expected_msg in str(exc)
 
-    try:
+    with pytest.raises(exc_cls, match="search failed: bad"):
         searcher.ranked_search("bad", 0.5)
-        pytest.fail(f"Expected {exc_cls.__name__} to be raised by ranked_search")
-    except exc_cls as exc:
-        assert expected_msg in str(exc)
 
     # Searcher and DB remain healthy after errors.
     assert searcher.search("alpha beta", 1.0) == ["alpha beta"]
@@ -185,49 +131,15 @@ def test_invalid_threshold_takes_precedence_over_failing_custom_extractor():
         searcher.ranked_search("bad", 1.5)
 
 
-@pytest.mark.parametrize(
-    ("extractor_factory", "exc_cls", "expected_msg"),
-    [
-        (
-            lambda: CallbackFailingExtractor("bad", ValueError, "sim cb"),
-            ValueError,
-            "sim cb: bad",
-        ),
-        (
-            lambda: CallbackFailingExtractor("bad", RuntimeError, "sim rt"),
-            RuntimeError,
-            "sim rt: bad",
-        ),
-        (
-            lambda: MidIteratorFailingExtractor("bad", ValueError, "sim iter"),
-            ValueError,
-            "sim iter: bad",
-        ),
-        (
-            lambda: MidIteratorFailingExtractor("bad", RuntimeError, "sim iter rt"),
-            RuntimeError,
-            "sim iter rt: bad",
-        ),
-    ],
-)
-def test_similarity_propagates_exceptions_for_both_arguments(
-    extractor_factory, exc_cls, expected_msg
-):
-    extractor = CustomExtractor(extractor_factory())
+@pytest.mark.parametrize(("extractor_cls", "exc_cls"), FAILING_CASES)
+def test_similarity_propagates_exceptions_for_both_arguments(extractor_cls, exc_cls):
+    extractor = CustomExtractor(extractor_cls("bad", exc_cls, "sim failed"))
 
-    # Failure when extracting `first`
-    try:
+    with pytest.raises(exc_cls, match="sim failed: bad"):
         similarity("bad", "good", extractor=extractor, measure=Cosine())
-        pytest.fail(f"Expected {exc_cls.__name__} when first argument fails")
-    except exc_cls as exc:
-        assert expected_msg in str(exc)
 
-    # Failure when extracting `second`
-    try:
+    with pytest.raises(exc_cls, match="sim failed: bad"):
         similarity("good", "bad", extractor=extractor, measure=Cosine())
-        pytest.fail(f"Expected {exc_cls.__name__} when second argument fails")
-    except exc_cls as exc:
-        assert expected_msg in str(exc)
 
 
 def test_non_string_feature_raises_type_error_across_apis():

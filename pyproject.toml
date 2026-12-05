@@ -35,4 +35,4 @@ Documentation = "https://pydatablog.github.io/simstring_rs/"
 Changelog = "https://github.com/PyDataBlog/simstring_rs/blob/main/CHANGELOG.md"
 
 [tool.maturin]
-python-source = "python"
+python-source = "py"

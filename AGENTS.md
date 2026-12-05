@@ -32,7 +32,7 @@ builds the Python package. The public Rust and Python APIs must remain aligned.
 | `src/measures/` | `Measure`, pairwise `similarity`, and Cosine, Dice, Jaccard, Overlap, and Exact Match measures |
 | `src/search.rs` | `Searcher`, candidate generation, overlap counting, and `SearchError` |
 | `src/python/mod.rs` | PyO3 classes and module layout |
-| `python/simstring_rust/` | Python package wrapper, `.pyi` type stubs, and `py.typed` marker |
+| `py/simstring_rust/` | Python package wrapper, `.pyi` type stubs, and `py.typed` marker |
 | `tests/test_search_reference.rs` | Brute-force reference checks for search and all measures |
 | `tests/test_search_corpus.rs` | Search checks against the benchmark corpus |
 | `tests/test_similarity.rs` | Pairwise similarity behavior across extractors and measures |
@@ -203,7 +203,7 @@ output directory and an environment with Maturin installed.
 | Change | Also update |
 | --- | --- |
 | Public Rust API or trait contract | README usage/migration notes, Rust docs, examples, and relevant trait tests |
-| Python API or binding behavior | `src/python/mod.rs`, `python/simstring_rust/`, `tests/python/`, `examples/python_basic.py`, and README when public |
+| Python API or binding behavior | `src/python/mod.rs`, `py/simstring_rust/`, `tests/python/`, `examples/python_basic.py`, and README when public |
 | Search, measure, or database behavior | Reference/corpus tests and any affected invariants above |
 | Snapshot format or persistence behavior | `tests/test_persistence.rs`, `tests/python/test_persistence.py`, versioned fixtures, README save/load docs, and persistence examples |
 | Performance work | Reproducible benchmark comparison, release regression check when relevant, and no regressions in correctness tests |

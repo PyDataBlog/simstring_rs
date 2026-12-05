@@ -17,11 +17,102 @@ use rustc_hash::FxHashSet;
 use std::cell::RefCell;
 use thiserror::Error;
 
+/// Counter width used by [`scan_prefix`] to tally prefix-list occurrences.
+trait OverlapCount: Copy + Default + PartialEq {
+    /// Increments the counter by one.
+    fn increment(&mut self);
+
+    /// Widens the counter to `usize`.
+    fn into_usize(self) -> usize;
+}
+
+impl OverlapCount for u16 {
+    #[inline]
+    fn increment(&mut self) {
+        *self += 1;
+    }
+
+    #[inline]
+    fn into_usize(self) -> usize {
+        usize::from(self)
+    }
+}
+
+impl OverlapCount for u32 {
+    #[inline]
+    fn increment(&mut self) {
+        *self += 1;
+    }
+
+    #[inline]
+    fn into_usize(self) -> usize {
+        self as usize
+    }
+}
+
+impl OverlapCount for usize {
+    #[inline]
+    fn increment(&mut self) {
+        *self += 1;
+    }
+
+    #[inline]
+    fn into_usize(self) -> usize {
+        self
+    }
+}
+
+/// Runs ScanCount over `prefix`, prunes candidates against `rest` with binary
+/// search, and restores every touched entry in `counts` to zero (and clears
+/// `touched`) before returning.
+///
+/// Callers must ensure `counts` is all zero and long enough to index every ID
+/// in `prefix`, `touched` is empty, `prefix.len()` fits in `C`, and
+/// `rest.len() == tau - 1`.
+fn scan_prefix<C: OverlapCount>(
+    counts: &mut [C],
+    touched: &mut Vec<StringId>,
+    prefix: &[&[StringId]],
+    rest: &[&[StringId]],
+    tau: usize,
+) -> Vec<(StringId, usize)> {
+    // ScanCount: count prefix occurrences without materialising and sorting
+    // the concatenated lists. `touched` records each ID once.
+    for ids in prefix {
+        for &id in *ids {
+            let slot = &mut counts[id];
+            if *slot == C::default() {
+                touched.push(id);
+            }
+            slot.increment();
+        }
+    }
+    touched.sort_unstable();
+    let survivors = touched
+        .iter()
+        .filter_map(|&id| {
+            // Taking the count also restores the all-zero invariant.
+            let mut count = std::mem::take(&mut counts[id]).into_usize();
+            for (index, ids) in rest.iter().enumerate() {
+                count += usize::from(ids.binary_search(&id).is_ok());
+                // Even if every remaining list matched, tau is out of reach.
+                if count + rest.len() - index - 1 < tau {
+                    return None;
+                }
+            }
+            Some((id, count))
+        })
+        .collect();
+    touched.clear();
+    survivors
+}
+
 /// Per-thread join state, reused so a query never allocates O(total strings).
 #[derive(Default)]
 struct Scratch {
-    /// Prefix-list occurrences per string ID. All zero between joins.
-    counts: Vec<usize>,
+    /// Prefix-list occurrences per string ID (`u16` suffices whenever
+    /// `prefix.len() <= u16::MAX`). All zero between joins.
+    counts: Vec<u16>,
     /// IDs with a non-zero count in the current join.
     touched: Vec<StringId>,
 }
@@ -258,37 +349,18 @@ impl<'db, M: Measure> Searcher<'db, M> {
             // Lists are sorted, so their last IDs bound every counter used below.
             let max_id = prefix.iter().map(|ids| ids[ids.len() - 1]).max();
             let needed = max_id.map_or(0, |id| id + 1);
-            if counts.len() < needed {
-                counts.resize(needed, 0);
-            }
-            // ScanCount: count prefix occurrences without materialising and sorting
-            // the concatenated lists. `touched` records each ID once.
-            for ids in prefix {
-                for &id in *ids {
-                    if counts[id] == 0 {
-                        touched.push(id);
-                    }
-                    counts[id] += 1;
+            if u16::try_from(prefix.len()).is_ok() {
+                if counts.len() < needed {
+                    counts.resize(needed, 0);
                 }
+                scan_prefix(counts, touched, prefix, rest, tau)
+            } else if u32::try_from(prefix.len()).is_ok() {
+                let mut wide = vec![0u32; needed];
+                scan_prefix(&mut wide, touched, prefix, rest, tau)
+            } else {
+                let mut wide = vec![0usize; needed];
+                scan_prefix(&mut wide, touched, prefix, rest, tau)
             }
-            touched.sort_unstable();
-            let survivors = touched
-                .iter()
-                .filter_map(|&id| {
-                    // Taking the count also restores the all-zero invariant.
-                    let mut count = std::mem::take(&mut counts[id]);
-                    for (index, ids) in rest.iter().enumerate() {
-                        count += usize::from(ids.binary_search(&id).is_ok());
-                        // Even if every remaining list matched, tau is out of reach.
-                        if count + rest.len() - index - 1 < tau {
-                            return None;
-                        }
-                    }
-                    Some((id, count))
-                })
-                .collect();
-            touched.clear();
-            survivors
         });
         survivors
             .into_iter()
@@ -303,18 +375,152 @@ impl<'db, M: Measure> Searcher<'db, M> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{CharacterNgrams, HashDb, Overlap};
+    use std::sync::Arc;
 
     #[test]
-    fn scratch_overlap_counters_are_usize_wide() {
+    fn scratch_overlap_counters_are_u16_wide() {
         let scratch = Scratch {
             counts: vec![0],
             touched: Vec::new(),
         };
         assert_eq!(
             std::mem::size_of_val(&scratch.counts[0]),
-            std::mem::size_of::<usize>()
+            std::mem::size_of::<u16>()
         );
-        #[cfg(target_pointer_width = "64")]
-        assert_eq!(std::mem::size_of_val(&scratch.counts[0]), 8);
+        assert_eq!(std::mem::size_of_val(&scratch.counts[0]), 2);
+    }
+
+    fn assert_scan_prefix_behavior<C: OverlapCount + std::fmt::Debug>() {
+        let mut counts = vec![C::default(); 10];
+        let mut touched = Vec::new();
+
+        // Prefix lists cover IDs 0, 2, 3, 5, 6, 7 (leaving 1, 4, 8, 9 untouched).
+        // tau = 4, rest.len() = 3:
+        // - id 0: 3 + 3 = 6 (survives)
+        // - id 2: 1 + [hit, miss] -> pruned early at rest[1]
+        // - id 3: 1 + [miss] -> pruned early at rest[0]
+        // - id 5: 3 + 3 = 6 (survives)
+        // - id 6: 1 + 3 = 4 (survives on exact tau boundary)
+        // - id 7: 1 + [hit, hit, miss] -> pruned at rest[2]
+        // - id 4: only in rest -> never touched
+        let prefix: &[&[StringId]] = &[&[0, 2, 5, 6, 7], &[0, 3, 5], &[0, 5]];
+        let rest: &[&[StringId]] = &[&[0, 2, 4, 5, 6, 7], &[0, 3, 5, 6, 7], &[0, 2, 5, 6]];
+
+        let survivors = scan_prefix(&mut counts, &mut touched, prefix, rest, 4);
+        assert_eq!(survivors, vec![(0, 6), (5, 6), (6, 4)]);
+        assert!(
+            counts.iter().all(|&c| c == C::default()),
+            "all counts must be restored to zero, including early-pruned IDs"
+        );
+        assert!(touched.is_empty());
+
+        // Reuse the same buffers to verify no stale state leaks across calls.
+        let prefix2: &[&[StringId]] = &[&[2, 7], &[3, 7]];
+        let rest2: &[&[StringId]] = &[&[2]];
+        let survivors2 = scan_prefix(&mut counts, &mut touched, prefix2, rest2, 2);
+        assert_eq!(survivors2, vec![(2, 2), (7, 2)]);
+        assert!(counts.iter().all(|&c| c == C::default()));
+        assert!(touched.is_empty());
+    }
+
+    #[test]
+    fn scan_prefix_all_counter_widths_exact_counts_pruning_and_zero_restoration() {
+        assert_scan_prefix_behavior::<u16>();
+        assert_scan_prefix_behavior::<u32>();
+        assert_scan_prefix_behavior::<usize>();
+    }
+
+    fn assert_scan_prefix_above_u16_max<C: OverlapCount + std::fmt::Debug>() {
+        let mut counts = vec![C::default(); 4];
+        let mut touched = Vec::new();
+
+        let common: &[StringId] = &[0, 2];
+        let with_pruned: &[StringId] = &[0, 1, 2];
+        let mut prefix = vec![common; usize::from(u16::MAX) + 4];
+        prefix.push(with_pruned); // prefix.len() == u16::MAX + 5 (65_540)
+        let rest: &[&[StringId]] = &[&[0, 2], &[0]]; // tau = 3
+
+        let survivors = scan_prefix(&mut counts, &mut touched, &prefix, rest, 3);
+        let expected_base = usize::from(u16::MAX) + 5;
+        assert_eq!(
+            survivors,
+            vec![(0, expected_base + 2), (2, expected_base + 1)]
+        );
+        assert!(counts.iter().all(|&c| c == C::default()));
+        assert!(touched.is_empty());
+    }
+
+    #[test]
+    fn scan_prefix_u16_max_boundary_and_wide_paths() {
+        // Exact u16::MAX prefix length on the u16 path, both with rest empty
+        // (count == u16::MAX) and with rest non-empty (count widened to usize
+        // before rest, yielding count > u16::MAX without overflow).
+        let mut counts = vec![0u16; 4];
+        let mut touched = Vec::new();
+        let common: &[StringId] = &[0, 2];
+        let with_pruned: &[StringId] = &[0, 1, 2];
+        let mut prefix = vec![common; usize::from(u16::MAX) - 1];
+        prefix.push(with_pruned);
+        assert_eq!(prefix.len(), usize::from(u16::MAX));
+
+        let survivors_no_rest = scan_prefix(&mut counts, &mut touched, &prefix, &[], 1);
+        assert_eq!(
+            survivors_no_rest,
+            vec![
+                (0, usize::from(u16::MAX)),
+                (1, 1),
+                (2, usize::from(u16::MAX)),
+            ]
+        );
+        assert!(counts.iter().all(|&c| c == 0));
+        assert!(touched.is_empty());
+
+        let rest: &[&[StringId]] = &[&[0, 2], &[0]];
+        let survivors_with_rest = scan_prefix(&mut counts, &mut touched, &prefix, rest, 3);
+        assert_eq!(
+            survivors_with_rest,
+            vec![
+                (0, usize::from(u16::MAX) + 2),
+                (2, usize::from(u16::MAX) + 1),
+            ]
+        );
+        assert!(counts.iter().all(|&c| c == 0));
+        assert!(touched.is_empty());
+
+        // Prefix lengths exceeding u16::MAX on u32 and usize paths.
+        assert_scan_prefix_above_u16_max::<u32>();
+        assert_scan_prefix_above_u16_max::<usize>();
+    }
+
+    #[test]
+    fn overlap_join_dispatches_u16_scratch_and_u32_fallback() {
+        let db = HashDb::new(Arc::new(CharacterNgrams::new(2, "$")));
+        let searcher = Searcher::new(&db, Overlap);
+
+        let common: &[StringId] = &[0];
+        let rare: &[StringId] = &[0, 1];
+
+        // prefix.len() == u16::MAX -> uses SCRATCH Vec<u16> fast path.
+        let n_u16 = usize::from(u16::MAX);
+        let mut postings_u16 = vec![common; n_u16 - 1];
+        postings_u16.push(rare);
+        let hits_u16 = searcher.overlap_join(&postings_u16, n_u16, 1, n_u16, 0.5);
+        assert_eq!(hits_u16, vec![(0, 1.0)]);
+        SCRATCH.with_borrow(|scratch| {
+            assert!(scratch.counts.iter().all(|&c| c == 0));
+            assert!(scratch.touched.is_empty());
+        });
+
+        // prefix.len() == u16::MAX + 1 -> uses temporary Vec<u32> fallback path.
+        let n_u32 = usize::from(u16::MAX) + 1;
+        let mut postings_u32 = vec![common; n_u32 - 1];
+        postings_u32.push(rare);
+        let hits_u32 = searcher.overlap_join(&postings_u32, n_u32, 1, n_u32, 0.5);
+        assert_eq!(hits_u32, vec![(0, 1.0)]);
+        SCRATCH.with_borrow(|scratch| {
+            assert!(scratch.counts.iter().all(|&c| c == 0));
+            assert!(scratch.touched.is_empty());
+        });
     }
 }

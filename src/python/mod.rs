@@ -13,7 +13,7 @@
 //! [pypi]: https://pypi.org/project/simstring-rust/
 
 use crate::{
-    database::{Database, HashDb, PersistenceError},
+    database::{Database, FeatureInterner, HashDb, PersistenceError},
     extractors::{CharacterNgrams, ExtractorConfig, FeatureExtractor, WordNgrams},
     measures::{Cosine, Dice, ExactMatch, Jaccard, Measure, Overlap},
     search::{SearchError as RustSearchError, Searcher as RustSearcher},
@@ -205,7 +205,7 @@ impl PyCharacterNgrams {
     /// Returns:
     ///     The occurrence-qualified feature strings.
     fn apply(&self, text: &str) -> Vec<String> {
-        let mut interner = lasso::Rodeo::default();
+        let mut interner = FeatureInterner::new();
         let features = self.0.features(text, &mut interner);
 
         features
@@ -251,7 +251,7 @@ impl PyWordNgrams {
     /// Returns:
     ///     The occurrence-qualified feature strings.
     fn apply(&self, text: &str) -> Vec<String> {
-        let mut interner = lasso::Rodeo::default();
+        let mut interner = FeatureInterner::new();
         let features = self.0.features(text, &mut interner);
 
         features
@@ -548,7 +548,7 @@ fn similarity(
             let first_raw = extractor.collect_raw_features(first)?;
             let second_raw = extractor.collect_raw_features(second)?;
             Ok(py.detach(|| {
-                let mut interner = lasso::Rodeo::default();
+                let mut interner = FeatureInterner::new();
                 let mut x = Vec::with_capacity(first_raw.len());
                 crate::extractors::visit_counted_features(&first_raw, &mut |feature| {
                     x.push(interner.get_or_intern(feature));

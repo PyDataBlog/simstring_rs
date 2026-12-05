@@ -1,15 +1,14 @@
 //! Locks search behaviour on realistic data: every result of `search` and `ranked_search`
 //! must equal a brute-force scan over a slice of the benchmark corpus.
 
-use lasso::{Rodeo, Spur};
 use simstring_rust::{
-    CharacterNgrams, Cosine, Dice, ExactMatch, FeatureExtractor, HashDb, Jaccard, Measure, Overlap,
-    Searcher,
+    CharacterNgrams, Cosine, Dice, ExactMatch, FeatureExtractor, FeatureId, FeatureInterner,
+    HashDb, Jaccard, Measure, Overlap, Searcher,
 };
 use std::sync::Arc;
 
 /// Intersection of two sorted, unique feature sets, independent of the library.
-fn common(x: &[Spur], y: &[Spur]) -> usize {
+fn common(x: &[FeatureId], y: &[FeatureId]) -> usize {
     let (mut i, mut j, mut n) = (0, 0, 0);
     while i < x.len() && j < y.len() {
         match x[i].cmp(&y[j]) {
@@ -24,7 +23,7 @@ fn common(x: &[Spur], y: &[Spur]) -> usize {
 fn check<M: Measure + Copy>(corpus: &[String], queries: &[String], n: usize, measure: M) {
     let extractor = CharacterNgrams::new(n, " ");
     let mut db = HashDb::new(Arc::new(extractor.clone()));
-    let mut reference = Rodeo::default();
+    let mut reference = FeatureInterner::new();
     let features: Vec<_> = corpus
         .iter()
         .map(|text| {

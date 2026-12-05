@@ -1,6 +1,7 @@
 use super::HashDb;
+use crate::database::{FeatureId, FeatureInterner};
 use crate::extractors::{CharacterNgrams, ExtractorConfig, FeatureExtractor, WordNgrams};
-use lasso::{Capacity, Key, Rodeo, Spur};
+use lasso::{Capacity, Key};
 use serde::ser::SerializeStruct;
 use serde::{Deserialize, Serialize, Serializer};
 use std::collections::TryReserveError;
@@ -11,10 +12,12 @@ use std::sync::Arc;
 use thiserror::Error;
 
 const MAGIC: &[u8; 8] = b"SIMSTRDB";
-const VERSION: u32 = 1;
+const VERSION_V1: u32 = 1;
+const VERSION_V2: u32 = 2;
 const HEADER_LEN: usize = 24;
 
 type FeatureIdV1 = u32;
+type FeatureIdV2 = u64;
 
 /// Errors returned when saving or loading a database snapshot.
 #[derive(Debug, Error)]
@@ -101,14 +104,17 @@ impl ExtractorV1 {
 }
 
 #[derive(Serialize, Deserialize)]
-struct SnapshotV1 {
+struct Snapshot<F> {
     extractor: ExtractorV1,
     strings: Vec<String>,
     dictionary: Vec<String>,
-    string_features: Vec<Vec<FeatureIdV1>>,
+    string_features: Vec<Vec<F>>,
     postings: Vec<Vec<(u64, Vec<u64>)>>,
     feature_sizes: Vec<u64>,
 }
+
+type SnapshotV1 = Snapshot<FeatureIdV1>;
+type SnapshotV2 = Snapshot<FeatureIdV2>;
 
 struct Sequence<I>(I);
 
@@ -130,14 +136,14 @@ struct SnapshotRef<'a> {
 impl Serialize for SnapshotRef<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
         let db = self.db;
-        let mut state = serializer.serialize_struct("SnapshotV1", 6)?;
+        let mut state = serializer.serialize_struct("SnapshotV2", 6)?;
         state.serialize_field("extractor", &self.extractor)?;
         state.serialize_field("strings", &db.strings)?;
         state.serialize_field(
             "dictionary",
             &Sequence((0..db.interner.len()).map(|id| {
                 db.interner
-                    .resolve(&Spur::try_from_usize(id).expect("existing interner key"))
+                    .resolve(&FeatureId::try_from_usize(id).expect("existing interner key"))
             })),
         )?;
         state.serialize_field(
@@ -145,7 +151,7 @@ impl Serialize for SnapshotRef<'_> {
             &Sequence(
                 db.string_features
                     .iter()
-                    .map(|features| Sequence(features.iter().copied().map(encode_feature_id))),
+                    .map(|features| Sequence(features.iter().copied().map(encode_feature_id_v2))),
             ),
         )?;
         state.serialize_field(
@@ -166,11 +172,17 @@ impl Serialize for SnapshotRef<'_> {
     }
 }
 
-impl SnapshotV1 {
-    fn restore(self) -> Result<HashDb> {
-        validate_dictionary_len(self.dictionary.len() as u64)?;
-        let mut interner: Rodeo =
-            Rodeo::with_capacity(Capacity::for_strings(self.dictionary.len()));
+impl<F> Snapshot<F> {
+    fn restore_with(
+        self,
+        validate_dict_len: impl FnOnce(u64) -> Result<()>,
+        mut decode_feature_id: impl FnMut(F) -> Result<FeatureId>,
+    ) -> Result<HashDb> {
+        let dict_len = u64::try_from(self.dictionary.len())
+            .map_err(|_| PersistenceError::InvalidSnapshot("too many dictionary entries"))?;
+        validate_dict_len(dict_len)?;
+        let mut interner =
+            FeatureInterner::with_capacity(Capacity::for_strings(self.dictionary.len()));
         for (index, text) in self.dictionary.into_iter().enumerate() {
             let key = interner.try_get_or_intern(text)?;
             check(key.into_usize() == index, "duplicate dictionary entry")?;
@@ -184,7 +196,7 @@ impl SnapshotV1 {
                 .map(|features| {
                     features
                         .into_iter()
-                        .map(decode_feature_id)
+                        .map(&mut decode_feature_id)
                         .collect::<Result<_>>()
                 })
                 .collect::<Result<_>>()?,
@@ -212,6 +224,18 @@ impl SnapshotV1 {
         };
         db.validate_snapshot()?;
         Ok(db)
+    }
+}
+
+impl SnapshotV1 {
+    fn restore(self) -> Result<HashDb> {
+        self.restore_with(validate_dictionary_len_v1, decode_feature_id_v1)
+    }
+}
+
+impl SnapshotV2 {
+    fn restore(self) -> Result<HashDb> {
+        self.restore_with(validate_dictionary_len_v2, decode_feature_id_v2)
     }
 }
 
@@ -244,7 +268,7 @@ impl HashDb {
             return Err(PersistenceError::Io(error));
         }
         result?;
-        let header = header(payload.bytes, payload.checksum.finalize());
+        let header = header(VERSION_V2, payload.bytes, payload.checksum.finalize());
         temporary.seek(SeekFrom::Start(0))?;
         temporary.write_all(&header)?;
         temporary.as_file().sync_all()?;
@@ -254,7 +278,7 @@ impl HashDb {
         Ok(())
     }
 
-    /// Loads a mutable database from a versioned snapshot without extracting features
+    /// Loads a mutable database from a versioned snapshot (v1 or v2) without extracting features
     /// or rebuilding postings. Reads the payload into memory and validates it before
     /// returning. The extractor is restored from the snapshot.
     pub fn load_from_file(path: impl AsRef<Path>, file_name: impl AsRef<Path>) -> Result<Self> {
@@ -264,7 +288,7 @@ impl HashDb {
         read_exact(&mut file, &mut header)?;
         check(&header[..8] == MAGIC, "wrong magic bytes")?;
         let version = u32::from_le_bytes(header[8..12].try_into().unwrap());
-        if version != VERSION {
+        if !matches!(version, VERSION_V1 | VERSION_V2) {
             return Err(PersistenceError::UnsupportedVersion(version));
         }
         let length = u64::from_le_bytes(header[12..20].try_into().unwrap());
@@ -280,14 +304,27 @@ impl HashDb {
         check(file.read(&mut [0])? == 0, "trailing file data")?;
         let checksum = u32::from_le_bytes(header[20..24].try_into().unwrap());
         check(crc32fast::hash(&payload) == checksum, "checksum mismatch")?;
-        let (snapshot, remaining): (SnapshotV1, _) = postcard::take_from_bytes(&payload)?;
-        check(remaining.is_empty(), "trailing payload data")?;
-        drop(payload);
-        snapshot.restore()
+        match version {
+            VERSION_V1 => {
+                let (snapshot, remaining): (SnapshotV1, _) = postcard::take_from_bytes(&payload)?;
+                check(remaining.is_empty(), "trailing payload data")?;
+                drop(payload);
+                snapshot.restore()
+            }
+            VERSION_V2 => {
+                let (snapshot, remaining): (SnapshotV2, _) = postcard::take_from_bytes(&payload)?;
+                check(remaining.is_empty(), "trailing payload data")?;
+                drop(payload);
+                snapshot.restore()
+            }
+            _ => unreachable!("version validated above"),
+        }
     }
 
     fn validate_snapshot(&self) -> Result<()> {
-        validate_dictionary_len(self.interner.len() as u64)?;
+        let dict_len = u64::try_from(self.interner.len())
+            .map_err(|_| PersistenceError::InvalidSnapshot("too many dictionary entries"))?;
+        validate_dictionary_len_v2(dict_len)?;
         check(
             self.strings.len() == self.string_features.len(),
             "string/feature count mismatch",
@@ -369,22 +406,45 @@ fn check(valid: bool, message: &'static str) -> Result<()> {
     }
 }
 
-fn encode_feature_id(key: Spur) -> FeatureIdV1 {
-    FeatureIdV1::try_from(key.into_usize()).expect("validated v1 feature ID")
+fn encode_feature_id_v2(key: FeatureId) -> FeatureIdV2 {
+    FeatureIdV2::try_from(key.into_usize()).expect("validated v2 feature ID")
 }
 
-fn decode_feature_id(id: FeatureIdV1) -> Result<Spur> {
+fn decode_feature_id_v1(id: FeatureIdV1) -> Result<FeatureId> {
+    if id == FeatureIdV1::MAX {
+        return Err(PersistenceError::InvalidSnapshot("feature ID overflow"));
+    }
     usize::try_from(id)
         .ok()
-        .and_then(Spur::try_from_usize)
+        .and_then(FeatureId::try_from_usize)
         .ok_or(PersistenceError::InvalidSnapshot("feature ID overflow"))
 }
 
-fn validate_dictionary_len(len: u64) -> Result<()> {
+fn decode_feature_id_v2(id: FeatureIdV2) -> Result<FeatureId> {
+    if id == FeatureIdV2::MAX {
+        return Err(PersistenceError::InvalidSnapshot("feature ID overflow"));
+    }
+    usize::try_from(id)
+        .ok()
+        .and_then(FeatureId::try_from_usize)
+        .ok_or(PersistenceError::InvalidSnapshot("feature ID overflow"))
+}
+
+fn validate_dictionary_len_v1(len: u64) -> Result<()> {
     check(
         len.checked_sub(1).is_none_or(|last| {
-            FeatureIdV1::try_from(last).is_ok_and(|id| decode_feature_id(id).is_ok())
+            FeatureIdV1::try_from(last).is_ok_and(|id| decode_feature_id_v1(id).is_ok())
         }),
+        "too many dictionary entries",
+    )
+}
+
+fn validate_dictionary_len_v2(len: u64) -> Result<()> {
+    check(
+        to_usize(len).is_ok()
+            && len
+                .checked_sub(1)
+                .is_none_or(|last| decode_feature_id_v2(last).is_ok()),
         "too many dictionary entries",
     )
 }
@@ -406,10 +466,10 @@ fn destination(path: &Path, name: &Path) -> Result<PathBuf> {
     }
 }
 
-fn header(length: u64, checksum: u32) -> [u8; HEADER_LEN] {
+fn header(version: u32, length: u64, checksum: u32) -> [u8; HEADER_LEN] {
     let mut header = [0; HEADER_LEN];
     header[..8].copy_from_slice(MAGIC);
-    header[8..12].copy_from_slice(&VERSION.to_le_bytes());
+    header[8..12].copy_from_slice(&version.to_le_bytes());
     header[12..20].copy_from_slice(&length.to_le_bytes());
     header[20..24].copy_from_slice(&checksum.to_le_bytes());
     header

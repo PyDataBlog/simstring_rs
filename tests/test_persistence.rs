@@ -183,42 +183,75 @@ fn rejects_corrupted_truncated_and_future_files() {
             Err(PersistenceError::InvalidSnapshot(_))
         ));
     }
-    let mut bytes = original.clone();
-    bytes[8..12].copy_from_slice(&99u32.to_le_bytes());
-    fs::write(&path, bytes).unwrap();
-    assert!(matches!(
-        HashDb::load_from_file(directory.path(), "db.bin"),
-        Err(PersistenceError::UnsupportedVersion(99))
-    ));
+    for version in [0u32, 3, 99] {
+        let mut bytes = original.clone();
+        bytes[8..12].copy_from_slice(&version.to_le_bytes());
+        fs::write(&path, bytes).unwrap();
+        assert!(matches!(
+            HashDb::load_from_file(directory.path(), "db.bin"),
+            Err(PersistenceError::UnsupportedVersion(actual)) if actual == version
+        ));
+    }
     let mut bytes = original;
     bytes.push(0);
     fs::write(path, bytes).unwrap();
     assert!(HashDb::load_from_file(directory.path(), "db.bin").is_err());
 }
 
-#[test]
-fn v1_fixtures_are_readable_and_reproducible() {
-    let fixtures: [(&str, Arc<dyn FeatureExtractor>); 2] = [
+fn read_fixture(version: u32, name: &str) -> Vec<u8> {
+    let hex = fs::read_to_string(format!(
+        "{}/tests/fixtures/persistence_v{version}_{name}.hex",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .unwrap();
+    hex.split_whitespace()
+        .map(|byte| u8::from_str_radix(byte, 16).unwrap())
+        .collect()
+}
+
+fn fixture_cases() -> [(&'static str, Arc<dyn FeatureExtractor>); 2] {
+    [
         ("character", Arc::new(CharacterNgrams::new(3, "🍕!"))),
         ("word", Arc::new(WordNgrams::new(2, ",", "#"))),
-    ];
+    ]
+}
+
+fn build_fixture_db(extractor: Arc<dyn FeatureExtractor>) -> HashDb {
+    let mut db = HashDb::new(extractor);
+    for text in ["", "aaaa", "aaaa", "東京🍕", "foo,bar", "café"] {
+        db.insert(text.into());
+    }
+    db
+}
+
+#[test]
+fn v1_fixtures_are_readable_and_upgrade_to_v2() {
     let directory = tempfile::tempdir().unwrap();
-    for (name, extractor) in fixtures {
-        let hex = fs::read_to_string(format!(
-            "{}/tests/fixtures/persistence_v1_{name}.hex",
-            env!("CARGO_MANIFEST_DIR")
-        ))
-        .unwrap();
-        let bytes: Vec<u8> = hex
-            .split_whitespace()
-            .map(|byte| u8::from_str_radix(byte, 16).unwrap())
-            .collect();
-        fs::write(directory.path().join("fixture.bin"), &bytes).unwrap();
-        let loaded = HashDb::load_from_file(directory.path(), "fixture.bin").unwrap();
-        let mut expected = HashDb::new(extractor);
-        for text in ["", "aaaa", "aaaa", "東京🍕", "foo,bar", "café"] {
-            expected.insert(text.into());
-        }
+    for (name, extractor) in fixture_cases() {
+        let v1_bytes = read_fixture(1, name);
+        let v2_bytes = read_fixture(2, name);
+        fs::write(directory.path().join("fixture_v1.bin"), &v1_bytes).unwrap();
+        let loaded = HashDb::load_from_file(directory.path(), "fixture_v1.bin").unwrap();
+        let expected = build_fixture_db(extractor);
+        assert_eq!(expected.strings, loaded.strings);
+        assert_searches_equal(&expected, &loaded);
+        loaded
+            .save_to_file(directory.path(), "upgraded.bin")
+            .unwrap();
+        let upgraded = fs::read(directory.path().join("upgraded.bin")).unwrap();
+        assert_ne!(upgraded, v1_bytes);
+        assert_eq!(upgraded, v2_bytes);
+    }
+}
+
+#[test]
+fn v2_fixtures_are_readable_and_reproducible() {
+    let directory = tempfile::tempdir().unwrap();
+    for (name, extractor) in fixture_cases() {
+        let v2_bytes = read_fixture(2, name);
+        fs::write(directory.path().join("fixture_v2.bin"), &v2_bytes).unwrap();
+        let loaded = HashDb::load_from_file(directory.path(), "fixture_v2.bin").unwrap();
+        let expected = build_fixture_db(extractor);
         assert_eq!(expected.strings, loaded.strings);
         assert_searches_equal(&expected, &loaded);
         expected
@@ -226,7 +259,7 @@ fn v1_fixtures_are_readable_and_reproducible() {
             .unwrap();
         assert_eq!(
             fs::read(directory.path().join("generated.bin")).unwrap(),
-            bytes
+            v2_bytes
         );
     }
 }

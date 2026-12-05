@@ -46,6 +46,9 @@ builds the Python package. The public Rust and Python APIs must remain aligned.
 
 ## Ground rules
 
+- Prefer simple, robust code over clever or speculative complexity. Only introduce new
+  abstractions, dependencies, CI workflows, or versioned formats when the benefit
+  clearly outweighs the ongoing maintenance burden.
 - Read the relevant README section and tests before changing behavior.
 - Check `git status` first and leave unrelated modifications untouched.
 - Keep the diff focused on the issue or PR acceptance criteria. Do not reformat
@@ -94,7 +97,9 @@ unrelated optimization.
 Run the checks relevant to the change and the standard Rust checks below.
 For user-visible Python changes, build a fresh wheel and run the Python suite; plain
 `cargo test` does not run it because `tests/test_python_integration.rs` is ignored by
-default.
+default. For non-CI code changes (`src/`, `Cargo.toml`, `pyproject.toml`, `build.rs`),
+run `.venv/bin/python benches/check_release.py --output <fresh-dir>` locally against
+the latest published release before opening a PR to confirm no performance regressions.
 
 ### 5. Report
 

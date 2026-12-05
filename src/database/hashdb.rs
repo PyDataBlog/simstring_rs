@@ -59,15 +59,17 @@ impl HashDb {
         Database::insert(self, text);
     }
 
-    /// Removes every string; see [`Database::clear`].
-    pub fn clear(&mut self) {
-        Database::clear(self);
+    /// Indexes `text` using an explicit extractor instead of the database's own.
+    pub(crate) fn insert_with_extractor(
+        &mut self,
+        text: String,
+        extractor: &impl FeatureExtractor,
+    ) {
+        let features = extractor.features(&text, &mut self.interner);
+        self.insert_interned(text, features);
     }
-}
 
-impl Database for HashDb {
-    fn insert(&mut self, text: String) {
-        let features = self.feature_extractor.features(&text, &mut self.interner);
+    fn insert_interned(&mut self, text: String, features: Vec<Spur>) {
         let size = features.len();
         let string_id = self.strings.len();
 
@@ -94,6 +96,18 @@ impl Database for HashDb {
             }
         }
         self.string_features.push(features);
+    }
+
+    /// Removes every string; see [`Database::clear`].
+    pub fn clear(&mut self) {
+        Database::clear(self);
+    }
+}
+
+impl Database for HashDb {
+    fn insert(&mut self, text: String) {
+        let features = self.feature_extractor.features(&text, &mut self.interner);
+        self.insert_interned(text, features);
     }
 
     fn clear(&mut self) {

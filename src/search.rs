@@ -10,10 +10,9 @@
 //! concurrent searchers may run in parallel without synchronization.
 
 use crate::Database;
-use crate::database::StringId;
+use crate::database::{FeatureId, StringId};
 use crate::extractors::FeatureExtractor;
 use crate::measures::Measure;
-use lasso::Spur;
 use rayon::prelude::*;
 use rustc_hash::FxHashSet;
 use std::cell::RefCell;
@@ -23,7 +22,7 @@ use thiserror::Error;
 #[derive(Default)]
 struct Scratch {
     /// Prefix-list occurrences per string ID. All zero between joins.
-    counts: Vec<u32>,
+    counts: Vec<usize>,
     /// IDs with a non-zero count in the current join.
     touched: Vec<StringId>,
 }
@@ -188,7 +187,7 @@ impl<'db, M: Measure> Searcher<'db, M> {
 
     fn search_for_ids(
         &self,
-        features: &[Spur],
+        features: &[FeatureId],
         query_size: usize,
         alpha: f64,
     ) -> Vec<(StringId, f64)> {
@@ -296,7 +295,7 @@ impl<'db, M: Measure> Searcher<'db, M> {
                 .iter()
                 .filter_map(|&id| {
                     // Taking the count also restores the all-zero invariant.
-                    let mut count = std::mem::take(&mut counts[id]) as usize;
+                    let mut count = std::mem::take(&mut counts[id]);
                     for (index, ids) in rest.iter().enumerate() {
                         count += usize::from(ids.binary_search(&id).is_ok());
                         // Even if every remaining list matched, tau is out of reach.
@@ -317,5 +316,24 @@ impl<'db, M: Measure> Searcher<'db, M> {
                 (score >= alpha).then_some((id, score))
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scratch_overlap_counters_are_usize_wide() {
+        let scratch = Scratch {
+            counts: vec![0],
+            touched: Vec::new(),
+        };
+        assert_eq!(
+            std::mem::size_of_val(&scratch.counts[0]),
+            std::mem::size_of::<usize>()
+        );
+        #[cfg(target_pointer_width = "64")]
+        assert_eq!(std::mem::size_of_val(&scratch.counts[0]), 8);
     }
 }

@@ -1,5 +1,4 @@
-use lasso::{Rodeo, Spur};
-use simstring_rust::database::{Database, HashDb, StringId};
+use simstring_rust::database::{Database, FeatureId, FeatureInterner, HashDb, StringId};
 use simstring_rust::extractors::{CharacterNgrams, FeatureExtractor};
 use simstring_rust::measures::{Cosine, Dice, ExactMatch, Jaccard, Measure, Overlap};
 use std::sync::Arc;
@@ -14,7 +13,7 @@ mod cosine_tests {
 
     #[test]
     fn test_cosine_similarity_score() {
-        let mut interner = Rodeo::default();
+        let mut interner = FeatureInterner::new();
         let cosine = Cosine;
         let x_str: Vec<String> = ["a", "b", "c"].iter().map(|&s| s.to_string()).collect();
         let y_str: Vec<String> = ["a", "b", "d", "e"]
@@ -71,7 +70,7 @@ mod dice_tests {
 
     #[test]
     fn test_dice_similarity_score() {
-        let mut interner = Rodeo::default();
+        let mut interner = FeatureInterner::new();
         let dice = Dice;
         let x_str: Vec<String> = ["a", "b", "c"].iter().map(|&s| s.to_string()).collect();
         let y_str: Vec<String> = ["a", "b", "d", "e"]
@@ -121,7 +120,7 @@ mod exact_match_tests {
 
     #[test]
     fn test_exact_match_similarity_score() {
-        let mut interner = Rodeo::default();
+        let mut interner = FeatureInterner::new();
         let measure = ExactMatch;
 
         let mut x_spurs: Vec<_> = ["a", "b", "c"]
@@ -174,7 +173,7 @@ mod jaccard_tests {
 
     #[test]
     fn test_jaccard_similarity_score() {
-        let mut interner = Rodeo::default();
+        let mut interner = FeatureInterner::new();
         let measure = Jaccard;
         let x_str: Vec<String> = ["a", "b", "c"].iter().map(|s| s.to_string()).collect();
         let y_str: Vec<String> = ["a", "b", "d", "e"].iter().map(|s| s.to_string()).collect();
@@ -224,7 +223,7 @@ mod overlap_tests {
 
     #[test]
     fn test_overlap_similarity_score() {
-        let mut interner = Rodeo::default();
+        let mut interner = FeatureInterner::new();
         let measure = Overlap;
         let x_spurs: Vec<_> = ["a", "b", "c"]
             .iter()
@@ -287,7 +286,7 @@ fn create_dummy_db() -> HashDb {
 #[test]
 fn test_cosine_edge_cases() {
     let measure = Cosine;
-    let mut interner = Rodeo::default();
+    let mut interner = FeatureInterner::new();
     let x = vec![interner.get_or_intern("a")];
     let empty = vec![];
 
@@ -305,7 +304,7 @@ fn test_cosine_edge_cases() {
 #[test]
 fn test_dice_edge_cases() {
     let measure = Dice;
-    let mut interner = Rodeo::default();
+    let mut interner = FeatureInterner::new();
     let x = vec![interner.get_or_intern("a")];
     let empty = vec![];
 
@@ -325,7 +324,7 @@ fn test_dice_edge_cases() {
 #[test]
 fn test_jaccard_edge_cases() {
     let measure = Jaccard;
-    let mut interner = Rodeo::default();
+    let mut interner = FeatureInterner::new();
     let x = vec![interner.get_or_intern("a")];
     let empty = vec![];
 
@@ -341,7 +340,7 @@ fn test_jaccard_edge_cases() {
 #[test]
 fn test_overlap_edge_cases() {
     let measure = Overlap;
-    let mut interner = Rodeo::default();
+    let mut interner = FeatureInterner::new();
     let x = vec![interner.get_or_intern("a")];
     let empty = vec![];
 
@@ -362,8 +361,8 @@ fn test_cosine_zero_alpha_max_feature_size() {
 #[test]
 fn test_cosine_similarity_empty_inputs() {
     let measure = Cosine;
-    let empty: &[Spur] = &[];
-    let non_empty = &[Spur::default()];
+    let empty: &[FeatureId] = &[];
+    let non_empty = &[FeatureId::default()];
 
     assert_eq!(measure.similarity(empty, empty), 0.0);
     assert_eq!(measure.similarity(empty, non_empty), 0.0);
@@ -380,8 +379,8 @@ fn test_dice_zero_alpha_max_feature_size() {
 #[test]
 fn test_dice_similarity_empty_inputs() {
     let measure = Dice;
-    let empty: &[Spur] = &[];
-    let non_empty = &[Spur::default()];
+    let empty: &[FeatureId] = &[];
+    let non_empty = &[FeatureId::default()];
 
     // Dice: if both empty -> 1.0
     assert_eq!(measure.similarity(empty, empty), 1.0);
@@ -400,8 +399,8 @@ fn test_jaccard_negative_alpha_min_common_features() {
 #[test]
 fn test_jaccard_similarity_empty_inputs() {
     let measure = Jaccard;
-    let empty: &[Spur] = &[];
-    let non_empty = &[Spur::default()];
+    let empty: &[FeatureId] = &[];
+    let non_empty = &[FeatureId::default()];
 
     // Jaccard: if both empty -> 1.0
     assert_eq!(measure.similarity(empty, empty), 1.0);
@@ -413,8 +412,8 @@ fn test_jaccard_similarity_empty_inputs() {
 #[test]
 fn test_overlap_similarity_empty_inputs() {
     let measure = Overlap;
-    let empty: &[Spur] = &[];
-    let non_empty = &[Spur::default()];
+    let empty: &[FeatureId] = &[];
+    let non_empty = &[FeatureId::default()];
 
     // Overlap: if both empty -> 1.0
     assert_eq!(measure.similarity(empty, empty), 1.0);
@@ -427,13 +426,13 @@ struct MockDatabase;
 impl Database for MockDatabase {
     fn insert(&mut self, _text: String) {}
     fn clear(&mut self) {}
-    fn lookup_strings(&self, _size: usize, _feature: Spur) -> Option<&[StringId]> {
+    fn lookup_strings(&self, _size: usize, _feature: FeatureId) -> Option<&[StringId]> {
         None
     }
     fn get_string(&self, _id: StringId) -> Option<&str> {
         None
     }
-    fn get_features(&self, _id: StringId) -> Option<&[Spur]> {
+    fn get_features(&self, _id: StringId) -> Option<&[FeatureId]> {
         None
     }
     fn feature_extractor(&self) -> &dyn FeatureExtractor {
@@ -442,7 +441,7 @@ impl Database for MockDatabase {
     fn max_feature_len(&self) -> usize {
         100
     }
-    fn interner(&self) -> &Rodeo {
+    fn interner(&self) -> &FeatureInterner {
         unimplemented!()
     }
     fn feature_sizes(&self) -> &[usize] {

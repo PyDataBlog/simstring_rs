@@ -69,19 +69,26 @@ for a complete runnable example.
 - Python `CustomExtractor` objects cannot be saved; calling `save_to_file`
   raises `TypeError` without modifying the destination.
 
-## Binary format and limits (v1)
+## Binary format and limits (v2, with v1 loading)
 
-The v1 snapshot format uses a versioned header, CRC32 checksum, and Postcard
-payload with portable integer IDs, shared identically between Rust and Python
-across supported platforms. Unsupported format versions are rejected
-explicitly, and compatibility is guarded by versioned fixtures in
-`tests/fixtures/`.
+`save_to_file` writes the **v2** snapshot format, using a versioned header,
+CRC32 checksum, and Postcard payload with portable integer IDs shared
+identically between Rust and Python across supported platforms.
+`load_from_file` reads both **v2** and legacy **v1** snapshots transparently
+(saving a database loaded from v1 writes v2). Unsupported format versions are
+rejected explicitly, and compatibility is guarded by versioned fixtures in
+`tests/fixtures/` (`persistence_v1_*.hex` and `persistence_v2_*.hex`).
 
 - Loading temporarily holds both the encoded payload and decoded structures in
   memory.
-- Feature IDs use 32-bit `Spur` keys in memory and zero-based `u32` values in
-  v1 snapshots, supporting up to **4,294,967,295 distinct interned features**
-  per database.
+- Feature IDs use `FeatureId` (`lasso::LargeSpur`, `NonZeroUsize`-backed) keys
+  in memory and zero-based `u64` values in v2 snapshots. Snapshot dictionary
+  counts are checked against platform `isize::MAX` capacity (up to
+  **9,223,372,036,854,775,807** distinct interned features on 64-bit platforms
+  and **2,147,483,647** on 32-bit platforms, bounded by available memory).
+- Legacy v1 snapshots store zero-based `u32` feature IDs (up to
+  **4,294,967,295** distinct interned features) and remain strictly validated
+  against v1 bounds when loaded.
 - String IDs and explicit sizes/counts use `u64` in snapshots and are checked
   against native `usize` capacity when loaded.
 

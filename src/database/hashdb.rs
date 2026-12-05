@@ -59,15 +59,21 @@ impl HashDb {
         Database::insert(self, text);
     }
 
-    /// Removes every string; see [`Database::clear`].
-    pub fn clear(&mut self) {
-        Database::clear(self);
+    /// Indexes `text` from pre-extracted raw features with occurrence counting.
+    ///
+    /// Used by the Python `CustomExtractor` binding so that Python extraction
+    /// errors are surfaced before any database state is mutated.
+    pub(crate) fn insert_counted_features(&mut self, text: String, raw_features: &[String]) {
+        let mut features = Vec::with_capacity(raw_features.len());
+        crate::extractors::visit_counted_features(raw_features, &mut |feature| {
+            features.push(self.interner.get_or_intern(feature));
+        });
+        features.sort_unstable();
+        features.dedup();
+        self.insert_interned(text, features);
     }
-}
 
-impl Database for HashDb {
-    fn insert(&mut self, text: String) {
-        let features = self.feature_extractor.features(&text, &mut self.interner);
+    fn insert_interned(&mut self, text: String, features: Vec<Spur>) {
         let size = features.len();
         let string_id = self.strings.len();
 
@@ -94,6 +100,18 @@ impl Database for HashDb {
             }
         }
         self.string_features.push(features);
+    }
+
+    /// Removes every string; see [`Database::clear`].
+    pub fn clear(&mut self) {
+        Database::clear(self);
+    }
+}
+
+impl Database for HashDb {
+    fn insert(&mut self, text: String) {
+        let features = self.feature_extractor.features(&text, &mut self.interner);
+        self.insert_interned(text, features);
     }
 
     fn clear(&mut self) {

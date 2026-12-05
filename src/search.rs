@@ -44,6 +44,14 @@ pub enum SearchError {
     InvalidThreshold(f64),
 }
 
+/// Validates that `alpha` is within the allowed `(0.0, 1.0]` threshold range.
+pub(crate) fn validate_threshold(alpha: f64) -> Result<(), SearchError> {
+    if !(alpha > 0.0 && alpha <= 1.0) {
+        return Err(SearchError::InvalidThreshold(alpha));
+    }
+    Ok(())
+}
+
 /// Threshold-based search engine over a [`Database`], parameterized by a
 /// [`Measure`].
 ///
@@ -109,12 +117,7 @@ impl<'db, M: Measure> Searcher<'db, M> {
     /// matches nothing. Duplicate insertions all appear in the result.
     pub fn search(&self, query_string: &str, alpha: f64) -> Result<Vec<&str>, SearchError> {
         let candidates = self.search_candidates(query_string, alpha)?;
-        let mut results: Vec<_> = candidates
-            .into_iter()
-            .filter_map(|(id, _)| self.db.get_string(id))
-            .collect();
-        results.sort_unstable();
-        Ok(results)
+        Ok(self.resolve_unranked(candidates))
     }
 
     /// Returns `(string, score)` pairs sorted from the most to the least
@@ -130,6 +133,45 @@ impl<'db, M: Measure> Searcher<'db, M> {
         alpha: f64,
     ) -> Result<Vec<(&str, f64)>, SearchError> {
         let candidates = self.search_candidates(query_string, alpha)?;
+        Ok(self.resolve_ranked(candidates))
+    }
+
+    /// Runs [`search`](Searcher::search) using pre-extracted raw features
+    /// qualified with occurrence counts.
+    pub(crate) fn search_with_raw_features(
+        &self,
+        raw_features: &[String],
+        alpha: f64,
+    ) -> Result<Vec<&str>, SearchError> {
+        let candidates = self.search_candidates_with_visitor(alpha, |visitor| {
+            crate::extractors::visit_counted_features(raw_features, visitor);
+        })?;
+        Ok(self.resolve_unranked(candidates))
+    }
+
+    /// Runs [`ranked_search`](Searcher::ranked_search) using pre-extracted raw
+    /// features qualified with occurrence counts.
+    pub(crate) fn ranked_search_with_raw_features(
+        &self,
+        raw_features: &[String],
+        alpha: f64,
+    ) -> Result<Vec<(&str, f64)>, SearchError> {
+        let candidates = self.search_candidates_with_visitor(alpha, |visitor| {
+            crate::extractors::visit_counted_features(raw_features, visitor);
+        })?;
+        Ok(self.resolve_ranked(candidates))
+    }
+
+    fn resolve_unranked(&self, candidates: Vec<(StringId, f64)>) -> Vec<&str> {
+        let mut results: Vec<_> = candidates
+            .into_iter()
+            .filter_map(|(id, _)| self.db.get_string(id))
+            .collect();
+        results.sort_unstable();
+        results
+    }
+
+    fn resolve_ranked(&self, candidates: Vec<(StringId, f64)>) -> Vec<(&str, f64)> {
         let mut results: Vec<_> = candidates
             .into_iter()
             .filter_map(|(id, score)| {
@@ -138,7 +180,7 @@ impl<'db, M: Measure> Searcher<'db, M> {
             })
             .collect();
         results.sort_unstable_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(b.0)));
-        Ok(results)
+        results
     }
 
     fn search_candidates(
@@ -146,22 +188,28 @@ impl<'db, M: Measure> Searcher<'db, M> {
         text: &str,
         alpha: f64,
     ) -> Result<Vec<(StringId, f64)>, SearchError> {
-        if !(alpha > 0.0 && alpha <= 1.0) {
-            return Err(SearchError::InvalidThreshold(alpha));
-        }
+        self.search_candidates_with_visitor(alpha, |visitor| {
+            self.db.feature_extractor().visit_features(text, visitor);
+        })
+    }
+
+    fn search_candidates_with_visitor(
+        &self,
+        alpha: f64,
+        visit: impl FnOnce(&mut dyn FnMut(&str)),
+    ) -> Result<Vec<(StringId, f64)>, SearchError> {
+        validate_threshold(alpha)?;
         let interner = self.db.interner();
         let mut features = Vec::new();
         // Unknown features contribute to the denominator, but never to an overlap.
         let mut unknown = FxHashSet::default();
-        self.db
-            .feature_extractor()
-            .visit_features(text, &mut |feature| {
-                if let Some(id) = interner.get(feature) {
-                    features.push(id);
-                } else {
-                    unknown.insert(feature.to_owned());
-                }
-            });
+        visit(&mut |feature| {
+            if let Some(id) = interner.get(feature) {
+                features.push(id);
+            } else {
+                unknown.insert(feature.to_owned());
+            }
+        });
         features.sort_unstable();
         features.dedup();
         Ok(self.search_for_ids(&features, features.len() + unknown.len(), alpha))

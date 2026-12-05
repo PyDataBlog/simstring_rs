@@ -1,0 +1,23 @@
+from os import PathLike
+from typing import final
+
+from .extractors import CharacterNgrams, CustomExtractor, WordNgrams
+
+__all__ = ["HashDb"]
+
+@final
+class HashDb:
+    def __new__(
+        cls, extractor: CharacterNgrams | WordNgrams | CustomExtractor
+    ) -> HashDb: ...
+    def insert(self, text: str) -> None: ...
+    def clear(self) -> None: ...
+    def save_to_file(
+        self, path: str | PathLike[str], file_name: str | PathLike[str]
+    ) -> None: ...
+    @staticmethod
+    def load_from_file(
+        path: str | PathLike[str], file_name: str | PathLike[str]
+    ) -> HashDb: ...
+    def strings(self) -> list[str]: ...
+    def __len__(self) -> int: ...

@@ -13,12 +13,18 @@
 mod hashdb;
 
 use crate::extractors::FeatureExtractor;
-use lasso::{Rodeo, Spur};
 
 /// Identifier of an indexed string: `i` equals the position of the string in
 /// the database's storage. Unique until the database is cleared — after
 /// [`clear`](Database::clear), IDs refer to the new contents.
 pub type StringId = usize;
+
+/// Identifier for an interned feature string (`NonZeroUsize`-backed via
+/// [`lasso::LargeSpur`]).
+pub type FeatureId = lasso::LargeSpur;
+
+/// String interner storing feature strings and assigning dense [`FeatureId`] keys.
+pub type FeatureInterner = lasso::Rodeo<FeatureId>;
 
 /// Storage of strings, their feature sets, and the inverted index that search
 /// reads. Implementations must be safe to query from multiple threads
@@ -34,13 +40,13 @@ pub trait Database: Send + Sync {
     /// from zero again.
     fn clear(&mut self);
     /// Returns sorted, unique IDs. Each ID belongs to exactly one feature-size bucket.
-    fn lookup_strings(&self, size: usize, feature: Spur) -> Option<&[StringId]>;
+    fn lookup_strings(&self, size: usize, feature: FeatureId) -> Option<&[StringId]>;
     /// Calls `visit(size, ids)` for each non-empty posting list of `feature` whose size is
     /// in `min..=max`, in ascending size order. Override when the backing store can
     /// enumerate a feature's sizes directly: most (size, feature) pairs have no postings.
     fn visit_postings<'a>(
         &'a self,
-        feature: Spur,
+        feature: FeatureId,
         min: usize,
         max: usize,
         visit: &mut dyn FnMut(usize, &'a [StringId]),
@@ -59,10 +65,10 @@ pub trait Database: Send + Sync {
     /// Returns the indexed string `id`, if the ID is still valid.
     fn get_string(&self, id: StringId) -> Option<&str>;
     /// Returns the sorted, unique feature IDs computed at insertion time for
-    /// `id`. Feature IDs are [`Spur`]s resolved through [`interner`].
+    /// `id`. Feature IDs are [`FeatureId`]s resolved through [`interner`].
     ///
     /// [`interner`]: Database::interner
-    fn get_features(&self, id: StringId) -> Option<&[Spur]>;
+    fn get_features(&self, id: StringId) -> Option<&[FeatureId]>;
     /// Returns the extractor this database was constructed with. The search
     /// engine applies it to queries so query and corpus features come from the
     /// same scheme.
@@ -71,7 +77,7 @@ pub trait Database: Send + Sync {
     /// Bounds the candidate size range a query can match in.
     fn max_feature_len(&self) -> usize;
     /// The interner shared by all feature IDs in this database.
-    fn interner(&self) -> &Rodeo;
+    fn interner(&self) -> &FeatureInterner;
     /// Sorted, unique populated feature sizes.
     fn feature_sizes(&self) -> &[usize];
     /// Number of strings currently index-accessible through this database.

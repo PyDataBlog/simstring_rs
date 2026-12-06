@@ -1,6 +1,6 @@
-use crate::database::{Database, StringId};
+use crate::database::{Database, FeatureId, FeatureInterner, StringId};
 use crate::extractors::FeatureExtractor;
-use lasso::{Key, Rodeo, Spur};
+use lasso::Key;
 use std::fmt;
 use std::sync::Arc;
 
@@ -19,12 +19,12 @@ pub struct HashDb {
     /// The indexed strings in insertion order: [`StringId`] `i` refers to
     /// `strings[i]` until the next [`clear`](crate::Database::clear).
     pub strings: Vec<String>,
-    string_features: Vec<Vec<Spur>>,
-    /// Indexed by `Spur::into_usize()`: interner keys are dense, so no hashing is needed,
+    string_features: Vec<Vec<FeatureId>>,
+    /// Indexed by `FeatureId::into_usize()`: interner keys are dense, so no hashing is needed,
     /// and `visit_postings` walks only the sizes a feature actually occurs in.
     postings: Vec<FeaturePostings>,
     feature_sizes: Vec<usize>,
-    interner: Rodeo,
+    interner: FeatureInterner,
 }
 
 impl fmt::Debug for HashDb {
@@ -50,7 +50,7 @@ impl HashDb {
             string_features: Vec::new(),
             postings: Vec::new(),
             feature_sizes: Vec::new(),
-            interner: Rodeo::default(),
+            interner: FeatureInterner::new(),
         }
     }
 
@@ -60,16 +60,13 @@ impl HashDb {
     }
 
     /// Indexes `text` using an explicit extractor instead of the database's own.
-    pub(crate) fn insert_with_extractor(
-        &mut self,
-        text: String,
-        extractor: &impl FeatureExtractor,
-    ) {
+    pub(crate) fn insert_with_extractor(&mut self, text: String, extractor: &dyn FeatureExtractor) {
         let features = extractor.features(&text, &mut self.interner);
         self.insert_interned(text, features);
     }
 
-    fn insert_interned(&mut self, text: String, features: Vec<Spur>) {
+    #[inline(always)]
+    fn insert_interned(&mut self, text: String, features: Vec<FeatureId>) {
         let size = features.len();
         let string_id = self.strings.len();
 
@@ -119,7 +116,7 @@ impl Database for HashDb {
         self.feature_sizes.clear();
     }
 
-    fn lookup_strings(&self, size: usize, feature: Spur) -> Option<&[StringId]> {
+    fn lookup_strings(&self, size: usize, feature: FeatureId) -> Option<&[StringId]> {
         let postings = self.postings.get(feature.into_usize())?;
         let i = postings.binary_search_by_key(&size, |&(s, _)| s).ok()?;
         Some(&postings[i].1)
@@ -127,7 +124,7 @@ impl Database for HashDb {
 
     fn visit_postings<'a>(
         &'a self,
-        feature: Spur,
+        feature: FeatureId,
         min: usize,
         max: usize,
         visit: &mut dyn FnMut(usize, &'a [StringId]),
@@ -148,7 +145,7 @@ impl Database for HashDb {
         self.strings.get(id).map(AsRef::as_ref)
     }
 
-    fn get_features(&self, id: StringId) -> Option<&[Spur]> {
+    fn get_features(&self, id: StringId) -> Option<&[FeatureId]> {
         self.string_features.get(id).map(Vec::as_slice)
     }
 
@@ -160,7 +157,7 @@ impl Database for HashDb {
         self.feature_sizes.last().copied().unwrap_or(0)
     }
 
-    fn interner(&self) -> &Rodeo {
+    fn interner(&self) -> &FeatureInterner {
         &self.interner
     }
 

@@ -147,3 +147,37 @@ fn test_total_strings() {
 
     assert_eq!(db.total_strings(), 2);
 }
+
+#[test]
+fn test_feature_id_layout_niche_and_boundaries() {
+    use lasso::Key;
+    use simstring_rust::FeatureId;
+
+    assert_eq!(
+        std::mem::size_of::<FeatureId>(),
+        std::mem::size_of::<usize>()
+    );
+    assert_eq!(
+        std::mem::size_of::<Option<FeatureId>>(),
+        std::mem::size_of::<FeatureId>()
+    );
+    assert_eq!(FeatureId::default().into_usize(), 0);
+    assert!(FeatureId::try_from_usize(usize::MAX).is_none());
+
+    let mut samples = vec![0usize, 1, (u32::MAX as usize) - 1];
+    #[cfg(target_pointer_width = "64")]
+    samples.extend([u32::MAX as usize, (u32::MAX as usize) + 1, usize::MAX - 1]);
+
+    let keys: Vec<FeatureId> = samples
+        .iter()
+        .map(|&raw| {
+            let key = FeatureId::try_from_usize(raw).expect("valid FeatureId");
+            assert_eq!(key.into_usize(), raw);
+            key
+        })
+        .collect();
+
+    for pair in keys.windows(2) {
+        assert!(pair[0] < pair[1], "{:?} should be < {:?}", pair[0], pair[1]);
+    }
+}

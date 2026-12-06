@@ -30,9 +30,8 @@ mod exact_match;
 mod jaccard;
 mod overlap;
 
-use crate::database::Database;
+use crate::database::{Database, FeatureId, FeatureInterner};
 use crate::extractors::FeatureExtractor;
-use lasso::{Rodeo, Spur};
 
 /// Scores a pair of feature sets and decides which feature-set sizes can
 /// still reach the requested threshold during a search.
@@ -65,7 +64,7 @@ pub trait Measure: Send + Sync {
     /// Convenience: similarity between two explicit (unique, sorted) feature
     /// sets. Search never calls this — it counts overlaps during the join —
     /// but it is handy for evaluation pipelines.
-    fn similarity(&self, x: &[Spur], y: &[Spur]) -> f64 {
+    fn similarity(&self, x: &[FeatureId], y: &[FeatureId]) -> f64 {
         self.similarity_from_counts(x.len(), y.len(), compute_intersection_size(x, y))
     }
 }
@@ -83,7 +82,7 @@ impl<M: Measure + ?Sized> Measure for &M {
     fn similarity_from_counts(&self, x_len: usize, y_len: usize, common: usize) -> f64 {
         (**self).similarity_from_counts(x_len, y_len, common)
     }
-    fn similarity(&self, x: &[Spur], y: &[Spur]) -> f64 {
+    fn similarity(&self, x: &[FeatureId], y: &[FeatureId]) -> f64 {
         (**self).similarity(x, y)
     }
 }
@@ -116,7 +115,7 @@ where
     E: FeatureExtractor + ?Sized,
     M: Measure,
 {
-    let mut interner = Rodeo::default();
+    let mut interner = FeatureInterner::new();
     let x = extractor.features(first, &mut interner);
     let y = extractor.features(second, &mut interner);
     measure.similarity(&x, &y)
@@ -124,7 +123,7 @@ where
 
 // Size of the intersection of two sorted feature slices. Search never calls this (it
 // counts overlaps in the join), and feature sets are short, so a scalar merge suffices.
-pub(crate) fn compute_intersection_size(x: &[Spur], y: &[Spur]) -> usize {
+pub(crate) fn compute_intersection_size(x: &[FeatureId], y: &[FeatureId]) -> usize {
     let (mut i, mut j, mut count) = (0, 0, 0);
     while i < x.len() && j < y.len() {
         match x[i].cmp(&y[j]) {

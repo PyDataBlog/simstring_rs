@@ -25,6 +25,6 @@
 
 # Appendix
 
-- [Migrating from 0.3 / 0.4](migration.md)
+- [Migration guide](migration.md)
 - [FAQ](faq.md)
 - [Contributing](contributing.md)

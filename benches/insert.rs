@@ -6,8 +6,7 @@
 //! so `index` (`insert - extract`) is the cost of storing the features. A counting global
 //! allocator reports the allocations, reallocations and reallocated bytes of one build.
 
-use lasso::Rodeo;
-use simstring_rust::{CharacterNgrams, FeatureExtractor, HashDb};
+use simstring_rust::{CharacterNgrams, FeatureExtractor, FeatureInterner, HashDb};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::path::Path;
 use std::sync::Arc;
@@ -64,7 +63,7 @@ fn main() {
         for n in [2, 3, 4] {
             let extractor = CharacterNgrams::new(n, " ");
             let extract = fastest(samples, || {
-                let mut rodeo = Rodeo::default();
+                let mut rodeo = FeatureInterner::new();
                 let start = Instant::now();
                 for text in &corpus {
                     std::hint::black_box(extractor.features(text, &mut rodeo));

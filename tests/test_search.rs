@@ -1,9 +1,9 @@
-use lasso::{Rodeo, Spur};
 use simstring_rust::database::StringId;
 use simstring_rust::{
-    CharacterNgrams, Cosine, Database, Dice, ExactMatch, FeatureExtractor, HashDb, Jaccard,
-    Overlap, SearchError, Searcher,
+    CharacterNgrams, Cosine, Database, Dice, ExactMatch, FeatureExtractor, FeatureId,
+    FeatureInterner, HashDb, Jaccard, Measure, Overlap, SearchError, Searcher,
 };
+use std::fmt::Write as _;
 use std::sync::Arc;
 
 fn approx_eq(a: f64, b: f64) -> bool {
@@ -276,7 +276,7 @@ impl Database for MockDatabase {
         self.real_db.clear();
     }
 
-    fn lookup_strings(&self, size: usize, feature: Spur) -> Option<&[StringId]> {
+    fn lookup_strings(&self, size: usize, feature: FeatureId) -> Option<&[StringId]> {
         self.real_db.lookup_strings(size, feature)
     }
 
@@ -285,7 +285,7 @@ impl Database for MockDatabase {
         None
     }
 
-    fn get_features(&self, _id: StringId) -> Option<&[Spur]> {
+    fn get_features(&self, _id: StringId) -> Option<&[FeatureId]> {
         // Return None to simulate missing features
         None
     }
@@ -298,7 +298,7 @@ impl Database for MockDatabase {
         self.real_db.max_feature_len()
     }
 
-    fn interner(&self) -> &Rodeo {
+    fn interner(&self) -> &FeatureInterner {
         self.real_db.interner()
     }
 
@@ -497,4 +497,217 @@ fn test_search_candidates_empty_query() {
         results.is_empty(),
         "Search with empty query features should return empty results"
     );
+}
+
+/// Fast synthetic extractor parsing comma-separated `prefix:start..end` ranges.
+/// Emits unique features like `"f0"`, `"f1"`, ..., allowing 70_000+ feature tests in milliseconds.
+struct RangeExtractor;
+
+impl RangeExtractor {
+    fn parse_ranges(text: &str) -> impl Iterator<Item = (&str, usize, usize)> {
+        text.split(',').filter(|s| !s.is_empty()).map(|part| {
+            let (prefix, range) = part.split_once(':').expect("prefix:start..end");
+            let (start, end) = range.split_once("..").expect("start..end");
+            (
+                prefix,
+                start.parse::<usize>().expect("start"),
+                end.parse::<usize>().expect("end"),
+            )
+        })
+    }
+}
+
+impl FeatureExtractor for RangeExtractor {
+    fn visit_features(&self, text: &str, visitor: &mut dyn FnMut(&str)) {
+        let mut buf = String::with_capacity(16);
+        for (prefix, start, end) in Self::parse_ranges(text) {
+            for i in start..end {
+                buf.clear();
+                let _ = write!(&mut buf, "{prefix}{i}");
+                visitor(&buf);
+            }
+        }
+    }
+
+    fn feature_count_hint(&self, text: &str) -> usize {
+        Self::parse_ranges(text)
+            .map(|(_, start, end)| end.saturating_sub(start))
+            .sum()
+    }
+}
+
+#[test]
+fn test_high_feature_count_overlap_exceeding_u16_max_and_boundaries() {
+    const TOTAL_FEATURES: usize = 70_000;
+    const SHARED_FEATURES: usize = 66_000;
+    const UNKNOWN_FEATURES: usize = 6_000;
+    const QUERY_SIZE: usize = SHARED_FEATURES + UNKNOWN_FEATURES;
+
+    let mut db = HashDb::new(Arc::new(RangeExtractor));
+    let doc = format!("f:0..{TOTAL_FEATURES}");
+    db.insert(doc.clone());
+    assert_eq!(db.interner().len(), TOTAL_FEATURES);
+    assert_eq!(db.max_feature_len(), TOTAL_FEATURES);
+
+    // Partial overlap > u16::MAX (66_000) with 6_000 unknown features diluting denominator.
+    let partial_query = format!("f:0..{SHARED_FEATURES},u:0..{UNKNOWN_FEATURES}");
+    assert_eq!(
+        RangeExtractor.feature_count_hint(&partial_query),
+        QUERY_SIZE
+    );
+
+    fn assert_boundary<M: Measure + Copy>(
+        db: &HashDb,
+        doc: &str,
+        query: &str,
+        measure: M,
+        label: &str,
+    ) {
+        let searcher = Searcher::new(db, measure);
+        let exact = measure.similarity_from_counts(QUERY_SIZE, TOTAL_FEATURES, SHARED_FEATURES);
+        assert!(exact > 0.0 && exact < 1.0, "{label}: exact={exact}");
+
+        let at_exact = searcher.ranked_search(query, exact).unwrap();
+        assert_eq!(at_exact.len(), 1, "{label} at exact");
+        assert_eq!(at_exact[0].0, doc, "{label} doc");
+        assert_eq!(
+            at_exact[0].1.to_bits(),
+            exact.to_bits(),
+            "{label} exact bit equality"
+        );
+
+        let below = searcher.ranked_search(query, exact.next_down()).unwrap();
+        assert_eq!(below.len(), 1, "{label} at next_down");
+        assert_eq!(below[0].1.to_bits(), exact.to_bits());
+
+        let above = searcher.ranked_search(query, exact.next_up()).unwrap();
+        assert!(above.is_empty(), "{label} at next_up should be empty");
+    }
+
+    assert_boundary(&db, &doc, &partial_query, Cosine, "Cosine");
+    assert_boundary(&db, &doc, &partial_query, Dice, "Dice");
+    assert_boundary(&db, &doc, &partial_query, Jaccard, "Jaccard");
+    assert_boundary(&db, &doc, &partial_query, Overlap, "Overlap");
+
+    // ExactMatch: 70_000-feature exact match succeeds at 1.0 and 1.0.next_down();
+    // unknown-diluted query fails at every valid threshold.
+    let exact_searcher = Searcher::new(&db, ExactMatch);
+    let exact_hit = exact_searcher.ranked_search(&doc, 1.0).unwrap();
+    assert_eq!(exact_hit, [(doc.as_str(), 1.0)]);
+    let exact_below = exact_searcher
+        .ranked_search(&doc, 1.0_f64.next_down())
+        .unwrap();
+    assert_eq!(exact_below, [(doc.as_str(), 1.0)]);
+    assert!(matches!(
+        exact_searcher.ranked_search(&doc, 1.0_f64.next_up()),
+        Err(SearchError::InvalidThreshold(_))
+    ));
+    assert!(
+        exact_searcher
+            .ranked_search(&partial_query, f64::MIN_POSITIVE)
+            .unwrap()
+            .is_empty()
+    );
+    let near_exact_diluted = format!("f:0..{},u:0..1", TOTAL_FEATURES - 1);
+    assert!(
+        exact_searcher
+            .ranked_search(&near_exact_diluted, f64::MIN_POSITIVE)
+            .unwrap()
+            .is_empty()
+    );
+
+    // Unknown query features must not be interned into the database.
+    assert_eq!(db.interner().len(), TOTAL_FEATURES);
+}
+
+/// Simple whitespace-split unique token extractor for deterministic posting layouts.
+struct TokenExtractor;
+
+impl FeatureExtractor for TokenExtractor {
+    fn visit_features(&self, text: &str, visitor: &mut dyn FnMut(&str)) {
+        for token in text.split_whitespace() {
+            visitor(token);
+        }
+    }
+}
+
+#[test]
+fn test_dirty_scratch_early_pruning_smaller_db_and_clear_reinsert() {
+    // Construct DB1 so that query "a b c d e f" at Cosine alpha=0.8 (tau=5, size=6)
+    // puts shortest lists ("a", "b") in `prefix` (len 2) and ("c", "d", "e", "f") in
+    // `rest` (len 4). IDs 1, 2, 3 enter `touched` from `prefix` and are pruned early
+    // inside the `rest` binary-search loop (`count + rest.len() - index - 1 < tau`).
+    let mut db1 = HashDb::new(Arc::new(TokenExtractor));
+    db1.insert("a b c d e f".into()); // id 0: survives (6/6)
+    db1.insert("a x1 x2 x3 x4 x5".into()); // id 1: prefix count 1 -> pruned at rest[0]
+    db1.insert("b y1 y2 y3 y4 y5".into()); // id 2: prefix count 1 -> pruned at rest[0]
+    db1.insert("a b z1 z2 z3 z4".into()); // id 3: prefix count 2 -> pruned at rest[1]
+    for i in 0..10 {
+        db1.insert(format!("c d e f p{i} q{i}")); // ids 4..14: lengthens rest lists to 11
+    }
+
+    // Smaller DB2 with overlapping StringIds (0, 1, 2).
+    let mut db2 = HashDb::new(Arc::new(TokenExtractor));
+    db2.insert("a b c d e f".into()); // id 0
+    db2.insert("a b c d e z".into()); // id 1
+    db2.insert("m n o p q r".into()); // id 2
+
+    let run = |db: &HashDb, query: &str, alpha: f64| -> Vec<(String, u64)> {
+        Searcher::new(db, Cosine)
+            .ranked_search(query, alpha)
+            .unwrap()
+            .into_iter()
+            .map(|(text, score)| (text.to_owned(), score.to_bits()))
+            .collect()
+    };
+    let fresh = |db: &HashDb, query: &str, alpha: f64| -> Vec<(String, u64)> {
+        std::thread::scope(|scope| scope.spawn(|| run(db, query, alpha)).join().unwrap())
+    };
+
+    // Trigger early pruning in `rest` on this thread, then immediately query smaller DB2
+    // with overlapping StringIds on the exact same thread.
+    let db1_results = run(&db1, "a b c d e f", 0.8);
+    assert_eq!(db1_results, fresh(&db1, "a b c d e f", 0.8));
+    assert_eq!(db1_results.len(), 1);
+    assert_eq!(db1_results[0].0, "a b c d e f");
+
+    for (query, alpha) in [
+        ("a b c d e f", 0.8),
+        ("a b c d e z", 0.5),
+        ("m n o p q r", 0.9),
+        ("a b z1 z2 z3 z4", 0.2),
+    ] {
+        // Re-dirty on DB1 before every DB2 query.
+        assert_eq!(
+            run(&db1, "a b c d e f", 0.8),
+            fresh(&db1, "a b c d e f", 0.8)
+        );
+        assert_eq!(
+            run(&db2, query, alpha),
+            fresh(&db2, query, alpha),
+            "db2 mismatch for query={query:?} alpha={alpha}"
+        );
+    }
+
+    // Clear-then-reinsert on DB1 with fewer strings reusing StringIds 0, 1, 2.
+    assert_eq!(
+        run(&db1, "a b c d e f", 0.8),
+        fresh(&db1, "a b c d e f", 0.8)
+    );
+    db1.clear();
+    db1.insert("a b x1 x2 x3 x4".into()); // id 0
+    db1.insert("c d e f g h".into()); // id 1
+    db1.insert("a b c d e f".into()); // id 2
+
+    for (query, alpha) in [
+        ("a b c d e f", 0.8),
+        ("a b c d e f", 0.3),
+        ("c d e f g h", 0.6),
+    ] {
+        assert_eq!(
+            run(&db1, query, alpha),
+            fresh(&db1, query, alpha),
+            "cleared db1 mismatch for query={query:?} alpha={alpha}"
+        );
+    }
 }

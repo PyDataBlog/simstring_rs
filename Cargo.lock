@@ -374,7 +374,7 @@ dependencies = [
 
 [[package]]
 name = "simstring_rust"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "crc32fast",
  "itoa",

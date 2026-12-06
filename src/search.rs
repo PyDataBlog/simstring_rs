@@ -11,6 +11,7 @@
 
 use crate::Database;
 use crate::database::StringId;
+use crate::extractors::FeatureExtractor;
 use crate::measures::Measure;
 use lasso::Spur;
 use rayon::prelude::*;
@@ -42,6 +43,14 @@ pub enum SearchError {
         "Search threshold alpha must be between 0.0 (exclusive) and 1.0 (inclusive), but was {0}"
     )]
     InvalidThreshold(f64),
+}
+
+/// Validates that `alpha` is within the allowed `(0.0, 1.0]` threshold range.
+pub(crate) fn validate_threshold(alpha: f64) -> Result<(), SearchError> {
+    if !(alpha > 0.0 && alpha <= 1.0) {
+        return Err(SearchError::InvalidThreshold(alpha));
+    }
+    Ok(())
 }
 
 /// Threshold-based search engine over a [`Database`], parameterized by a
@@ -87,6 +96,7 @@ pub enum SearchError {
 /// ```
 pub struct Searcher<'db, M: Measure> {
     db: &'db dyn Database,
+    extractor: &'db dyn FeatureExtractor,
     measure: M,
 }
 
@@ -94,7 +104,20 @@ impl<'db, M: Measure> Searcher<'db, M> {
     /// Creates a searcher over `db` scoring candidates with `measure`. The
     /// database borrows from `db`; the searcher does not take ownership.
     pub fn new(db: &'db dyn Database, measure: M) -> Self {
-        Self { db, measure }
+        Self::with_extractor(db, db.feature_extractor(), measure)
+    }
+
+    /// Creates a searcher over `db` using an explicit query `extractor`.
+    pub(crate) fn with_extractor(
+        db: &'db dyn Database,
+        extractor: &'db dyn FeatureExtractor,
+        measure: M,
+    ) -> Self {
+        Self {
+            db,
+            extractor,
+            measure,
+        }
     }
 
     /// Returns every indexed string at least `alpha`-similar to
@@ -146,22 +169,18 @@ impl<'db, M: Measure> Searcher<'db, M> {
         text: &str,
         alpha: f64,
     ) -> Result<Vec<(StringId, f64)>, SearchError> {
-        if !(alpha > 0.0 && alpha <= 1.0) {
-            return Err(SearchError::InvalidThreshold(alpha));
-        }
+        validate_threshold(alpha)?;
         let interner = self.db.interner();
         let mut features = Vec::new();
         // Unknown features contribute to the denominator, but never to an overlap.
         let mut unknown = FxHashSet::default();
-        self.db
-            .feature_extractor()
-            .visit_features(text, &mut |feature| {
-                if let Some(id) = interner.get(feature) {
-                    features.push(id);
-                } else {
-                    unknown.insert(feature.to_owned());
-                }
-            });
+        self.extractor.visit_features(text, &mut |feature| {
+            if let Some(id) = interner.get(feature) {
+                features.push(id);
+            } else {
+                unknown.insert(feature.to_owned());
+            }
+        });
         features.sort_unstable();
         features.dedup();
         Ok(self.search_for_ids(&features, features.len() + unknown.len(), alpha))

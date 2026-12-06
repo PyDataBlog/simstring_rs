@@ -14,7 +14,7 @@
 
 use crate::{
     database::{Database, HashDb, PersistenceError},
-    extractors::{CharacterNgrams, ExtractorConfig, FeatureExtractor, WordNgrams},
+    extractors::{CharacterNgrams, FeatureExtractor, WordNgrams},
     measures::{Cosine, Dice, ExactMatch, Jaccard, Measure, Overlap},
     search::{SearchError as RustSearchError, Searcher as RustSearcher},
 };
@@ -112,25 +112,16 @@ impl CustomExtractorInner {
         }
     }
 
-    fn collect_raw_features(&self, text: &str) -> PyResult<Vec<String>> {
-        let extractor = Arc::clone(&self.extractor);
-        Python::attach(|py| {
-            let extractor = extractor.bind(py);
-            let result = extractor.call_method1("apply", (text,))?;
-            let iter = result.try_iter()?;
-
-            let mut features = Vec::new();
-            for item in iter {
-                let item = item?;
-                features.push(item.extract::<String>()?);
-            }
-
-            Ok(features)
-        })
+    fn collect_raw_features(&self, py: Python<'_>, text: &str) -> PyResult<Vec<String>> {
+        let result = self.extractor.bind(py).call_method1("apply", (text,))?;
+        result
+            .try_iter()?
+            .map(|item| item?.extract::<String>())
+            .collect()
     }
 
-    fn apply(&self, text: &str) -> PyResult<Vec<String>> {
-        let raw = self.collect_raw_features(text)?;
+    fn apply(&self, py: Python<'_>, text: &str) -> PyResult<Vec<String>> {
+        let raw = self.collect_raw_features(py, text)?;
         let mut features = Vec::with_capacity(raw.len());
         crate::extractors::visit_counted_features(&raw, &mut |feature| {
             features.push(feature.to_owned())
@@ -139,36 +130,40 @@ impl CustomExtractorInner {
     }
 }
 
-// Wrapper for FeatureExtractor trait as I can't find any direct translation.
+/// Adapter that exposes pre-extracted raw features through [`FeatureExtractor`]
+/// with occurrence-count qualification.
+struct CountedFeatures<'a>(&'a [String]);
+
+impl FeatureExtractor for CountedFeatures<'_> {
+    fn visit_features(&self, _text: &str, visitor: &mut dyn FnMut(&str)) {
+        crate::extractors::visit_counted_features(self.0, visitor);
+    }
+
+    fn feature_count_hint(&self, _text: &str) -> usize {
+        self.0.len()
+    }
+}
+
+/// Placeholder stored inside [`HashDb`] when backed by a Python `CustomExtractor`.
+///
+/// Python custom extractors always run at the PyO3 boundary via
+/// [`CustomExtractorInner::collect_raw_features`] so Python exceptions propagate
+/// directly instead of crossing the non-fallible [`FeatureExtractor`] trait.
+/// Leaving [`FeatureExtractor::persistence_config`] at its default (`None`)
+/// ensures [`HashDb::save_to_file`] rejects custom-extractor databases.
+struct CustomExtractorMarker;
+
+impl FeatureExtractor for CustomExtractorMarker {
+    fn visit_features(&self, _text: &str, _visitor: &mut dyn FnMut(&str)) {
+        unreachable!("Python custom extractors must run via CustomExtractorInner")
+    }
+}
+
 #[derive(Clone)]
 enum PyFeatureExtractor {
     Character(CharacterNgrams),
     Word(WordNgrams),
     Custom(CustomExtractorInner),
-}
-
-impl FeatureExtractor for PyFeatureExtractor {
-    fn persistence_config(&self) -> Option<ExtractorConfig> {
-        match self {
-            Self::Character(extractor) => extractor.persistence_config(),
-            Self::Word(extractor) => extractor.persistence_config(),
-            Self::Custom(_) => None,
-        }
-    }
-
-    fn visit_features(&self, text: &str, visitor: &mut dyn FnMut(&str)) {
-        match self {
-            PyFeatureExtractor::Character(e) => e.visit_features(text, visitor),
-            PyFeatureExtractor::Word(e) => e.visit_features(text, visitor),
-            PyFeatureExtractor::Custom(e) => match e.collect_raw_features(text) {
-                Ok(features) => crate::extractors::visit_counted_features(&features, visitor),
-                Err(err) => {
-                    Python::attach(|py| err.print(py));
-                    panic!("Custom extractor apply() raised an exception");
-                }
-            },
-        }
-    }
 }
 
 /// Character *n*-gram feature extractor.
@@ -272,7 +267,7 @@ impl PyWordNgrams {
 ///         strings.
 ///
 /// Raises:
-///     TypeError: If ``extractor`` has no ``apply`` attribute.
+///     TypeError: If ``extractor`` has no callable ``apply`` attribute.
 ///
 /// Examples:
 /// ```text
@@ -294,17 +289,18 @@ struct PyCustomExtractor(CustomExtractorInner);
 impl PyCustomExtractor {
     /// See the class docstring for parameter details.
     #[new]
-    fn new(extractor: Py<PyAny>) -> PyResult<Self> {
-        Python::attach(|py| {
-            let bound = extractor.bind(py);
-            if !bound.hasattr("apply")? {
-                Err(pyo3::exceptions::PyTypeError::new_err(
-                    "Custom extractor must provide an apply(text: str) -> Iterable[str] method",
-                ))
-            } else {
-                Ok(Self(CustomExtractorInner::new(extractor)))
-            }
-        })
+    fn new(py: Python<'_>, extractor: Py<PyAny>) -> PyResult<Self> {
+        let bound = extractor.bind(py);
+        if !bound
+            .getattr_opt("apply")?
+            .is_some_and(|attr| attr.is_callable())
+        {
+            Err(pyo3::exceptions::PyTypeError::new_err(
+                "Custom extractor must provide an apply(text: str) -> Iterable[str] method",
+            ))
+        } else {
+            Ok(Self(CustomExtractorInner::new(extractor)))
+        }
     }
 
     /// Extracts the occurrence-qualified feature strings of ``text``.
@@ -315,8 +311,8 @@ impl PyCustomExtractor {
     /// Returns:
     ///     The qualified features, with any exceptions from the underlying
     ///     ``apply`` propagated.
-    fn apply(&self, text: &str) -> PyResult<Vec<String>> {
-        self.0.apply(text)
+    fn apply(&self, py: Python<'_>, text: &str) -> PyResult<Vec<String>> {
+        self.0.apply(py, text)
     }
 }
 
@@ -474,6 +470,7 @@ impl PyOverlap {
 #[pyclass(name = "HashDb")]
 struct PyHashDb {
     db: HashDb,
+    custom_extractor: Option<CustomExtractorInner>,
 }
 
 impl From<PersistenceError> for PyErr {
@@ -545,24 +542,12 @@ fn similarity(
             Ok(py.detach(|| crate::similarity(first, second, &extractor, py_measure)))
         }
         PyFeatureExtractor::Custom(extractor) => {
-            let first_raw = extractor.collect_raw_features(first)?;
-            let second_raw = extractor.collect_raw_features(second)?;
+            let first_raw = extractor.collect_raw_features(py, first)?;
+            let second_raw = extractor.collect_raw_features(py, second)?;
             Ok(py.detach(|| {
                 let mut interner = lasso::Rodeo::default();
-                let mut x = Vec::with_capacity(first_raw.len());
-                crate::extractors::visit_counted_features(&first_raw, &mut |feature| {
-                    x.push(interner.get_or_intern(feature));
-                });
-                x.sort_unstable();
-                x.dedup();
-
-                let mut y = Vec::with_capacity(second_raw.len());
-                crate::extractors::visit_counted_features(&second_raw, &mut |feature| {
-                    y.push(interner.get_or_intern(feature));
-                });
-                y.sort_unstable();
-                y.dedup();
-
+                let x = CountedFeatures(&first_raw).features("", &mut interner);
+                let y = CountedFeatures(&second_raw).features("", &mut interner);
                 py_measure.similarity(&x, &y)
             }))
         }
@@ -574,17 +559,41 @@ impl PyHashDb {
     /// See the class docstring for parameter details.
     #[new]
     fn new(extractor: &Bound<'_, PyAny>) -> PyResult<Self> {
-        let py_feature_extractor = extract_feature_extractor(extractor)?;
-        let db = HashDb::new(Arc::new(py_feature_extractor));
-        Ok(Self { db })
+        let (db, custom_extractor) = match extract_feature_extractor(extractor)? {
+            PyFeatureExtractor::Character(extractor) => (HashDb::new(Arc::new(extractor)), None),
+            PyFeatureExtractor::Word(extractor) => (HashDb::new(Arc::new(extractor)), None),
+            PyFeatureExtractor::Custom(extractor) => (
+                HashDb::new(Arc::new(CustomExtractorMarker)),
+                Some(extractor),
+            ),
+        };
+        Ok(Self {
+            db,
+            custom_extractor,
+        })
     }
 
     /// Indexes ``text``, assigning its own ID even if the string repeats.
     ///
     /// Args:
     ///     text: The string to insert.
-    fn insert(&mut self, text: String) {
-        self.db.insert(text);
+    ///
+    /// Raises:
+    ///     Exception: Any exception raised by a ``CustomExtractor``'s ``apply``
+    ///         callable or its returned iterable; on failure the database is
+    ///         left unchanged.
+    fn insert(slf: &Bound<'_, Self>, text: String) -> PyResult<()> {
+        let mut db_borrow = slf.try_borrow_mut()?;
+        if let Some(custom) = db_borrow.custom_extractor.clone() {
+            drop(db_borrow);
+            let raw_features = custom.collect_raw_features(slf.py(), &text)?;
+            slf.try_borrow_mut()?
+                .db
+                .insert_with_extractor(text, &CountedFeatures(&raw_features));
+        } else {
+            db_borrow.db.insert(text);
+        }
+        Ok(())
     }
 
     /// Removes every string, releasing the built features and interner.
@@ -603,7 +612,10 @@ impl PyHashDb {
     #[staticmethod]
     fn load_from_file(py: Python<'_>, path: PathBuf, file_name: PathBuf) -> PyResult<Self> {
         let db = py.detach(|| HashDb::load_from_file(path, file_name))?;
-        Ok(Self { db })
+        Ok(Self {
+            db,
+            custom_extractor: None,
+        })
     }
 
     /// Returns a copy of all indexed strings in insertion order (index ``i``
@@ -648,17 +660,45 @@ impl PyHashDb {
 struct PySearcher {
     db: Py<PyHashDb>,
     measure: PyMeasure,
+    custom_extractor: Option<CustomExtractorInner>,
+}
+
+impl From<RustSearchError> for PyErr {
+    fn from(error: RustSearchError) -> Self {
+        match error {
+            RustSearchError::InvalidThreshold(val) => {
+                SearchError::new_err(format!("Invalid threshold: {val}"))
+            }
+        }
+    }
+}
+
+impl PySearcher {
+    fn collect_custom_features(
+        &self,
+        py: Python<'_>,
+        query_string: &str,
+        alpha: f64,
+    ) -> PyResult<Option<Vec<String>>> {
+        let Some(custom) = &self.custom_extractor else {
+            return Ok(None);
+        };
+        crate::search::validate_threshold(alpha)?;
+        Ok(Some(custom.collect_raw_features(py, query_string)?))
+    }
 }
 
 #[pymethods]
 impl PySearcher {
     /// See the class docstring for parameter details.
     #[new]
-    fn new(db: Py<PyHashDb>, measure: &Bound<'_, PyAny>) -> PyResult<Self> {
+    fn new(py: Python<'_>, db: Py<PyHashDb>, measure: &Bound<'_, PyAny>) -> PyResult<Self> {
         let py_measure = extract_measure(measure)?;
+        let custom_extractor = db.try_borrow(py)?.custom_extractor.clone();
         Ok(Self {
             db,
             measure: py_measure,
+            custom_extractor,
         })
     }
 
@@ -675,22 +715,18 @@ impl PySearcher {
     ///
     /// Raises:
     ///     SearchError: If ``alpha`` is outside ``(0.0, 1.0]``.
-    fn search<'py>(
-        &self,
-        py: Python<'py>,
-        query_string: &str,
-        alpha: f64,
-    ) -> PyResult<Vec<String>> {
-        let db_borrow = self.db.borrow(py);
-        let searcher = RustSearcher::new(&db_borrow.db, self.measure);
-        let results = py
-            .detach(|| searcher.search(query_string, alpha))
-            .map_err(|e| match e {
-                RustSearchError::InvalidThreshold(val) => {
-                    SearchError::new_err(format!("Invalid threshold: {val}"))
-                }
-            })?;
-        Ok(results.into_iter().map(|s| s.to_string()).collect())
+    ///     Exception: Any exception raised by a ``CustomExtractor``'s ``apply``
+    ///         callable or its returned iterable.
+    fn search(&self, py: Python<'_>, query_string: &str, alpha: f64) -> PyResult<Vec<String>> {
+        let raw_features = self.collect_custom_features(py, query_string, alpha)?;
+        let db_borrow = self.db.try_borrow(py)?;
+        let extractor = raw_features.as_deref().map(CountedFeatures);
+        let searcher = match &extractor {
+            Some(ext) => RustSearcher::with_extractor(&db_borrow.db, ext, self.measure),
+            None => RustSearcher::new(&db_borrow.db, self.measure),
+        };
+        let results = py.detach(|| searcher.search(query_string, alpha))?;
+        Ok(results.into_iter().map(str::to_owned).collect())
     }
 
     /// Returns ``(string, score)`` pairs sorted from the most to the least
@@ -705,24 +741,25 @@ impl PySearcher {
     ///
     /// Raises:
     ///     SearchError: If ``alpha`` is outside ``(0.0, 1.0]``.
-    fn ranked_search<'py>(
+    ///     Exception: Any exception raised by a ``CustomExtractor``'s ``apply``
+    ///         callable or its returned iterable.
+    fn ranked_search(
         &self,
-        py: Python<'py>,
+        py: Python<'_>,
         query_string: &str,
         alpha: f64,
     ) -> PyResult<Vec<(String, f64)>> {
-        let db_borrow = self.db.borrow(py);
-        let searcher = RustSearcher::new(&db_borrow.db, self.measure);
-        let results = py
-            .detach(|| searcher.ranked_search(query_string, alpha))
-            .map_err(|e| match e {
-                RustSearchError::InvalidThreshold(val) => {
-                    SearchError::new_err(format!("Invalid threshold: {val}"))
-                }
-            })?;
+        let raw_features = self.collect_custom_features(py, query_string, alpha)?;
+        let db_borrow = self.db.try_borrow(py)?;
+        let extractor = raw_features.as_deref().map(CountedFeatures);
+        let searcher = match &extractor {
+            Some(ext) => RustSearcher::with_extractor(&db_borrow.db, ext, self.measure),
+            None => RustSearcher::new(&db_borrow.db, self.measure),
+        };
+        let results = py.detach(|| searcher.ranked_search(query_string, alpha))?;
         Ok(results
             .into_iter()
-            .map(|(s, score)| (s.to_string(), score))
+            .map(|(s, score)| (s.to_owned(), score))
             .collect())
     }
 }

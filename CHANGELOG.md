@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.2](https://github.com/PyDataBlog/simstring_rs/compare/v0.7.1...v0.7.2) (2026-12-06)
+
+
+### Bug Fixes
+
+* **python:** propagate custom extractor exceptions without panicking ([#125](https://github.com/PyDataBlog/simstring_rs/issues/125)) ([48a71e2](https://github.com/PyDataBlog/simstring_rs/commit/48a71e215d4b798e4635bc2a53f36b0c72c89790))
+
 ## [0.7.1](https://github.com/PyDataBlog/simstring_rs/compare/v0.7.0...v0.7.1) (2026-12-04)
 
 

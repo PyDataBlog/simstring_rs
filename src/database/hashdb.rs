@@ -60,15 +60,12 @@ impl HashDb {
     }
 
     /// Indexes `text` using an explicit extractor instead of the database's own.
-    pub(crate) fn insert_with_extractor(
-        &mut self,
-        text: String,
-        extractor: &impl FeatureExtractor,
-    ) {
+    pub(crate) fn insert_with_extractor(&mut self, text: String, extractor: &dyn FeatureExtractor) {
         let features = extractor.features(&text, &mut self.interner);
         self.insert_interned(text, features);
     }
 
+    #[inline(always)]
     fn insert_interned(&mut self, text: String, features: Vec<FeatureId>) {
         let size = features.len();
         let string_id = self.strings.len();

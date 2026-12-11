@@ -59,7 +59,7 @@ builds the Python package. The public Rust and Python APIs must remain aligned.
 - Do not hand-edit release versions, `CHANGELOG.md`, or
   `.release-please-manifest.json`; Release Please owns them. Let Cargo update
   `Cargo.lock` when dependencies change, and do not edit `BENCHMARKS.md` because CI
-  generates it.
+  automatically updates it on `main` when a release is created.
 - Treat `tests/fixtures/persistence_v1_*.hex` as compatibility contracts. Do not
   regenerate them to make a test pass; a format change needs a new version and fixtures.
 - If the required behavior is ambiguous and cannot be resolved from the README, tests,
@@ -196,10 +196,10 @@ cargo bench --bench micro
 cargo bench --bench persistence -- unigrams
 ```
 
-Report the relevant benchmark conditions and results. Do not edit `BENCHMARKS.md`; the CI
-workflow regenerates it. The complete cross-language harness is
-`python benches/run_benches.py` and is not required for routine changes. CI also compares
-insert and search performance against the latest stable release; reproduce a release
+Report the relevant benchmark conditions and results. Do not edit `BENCHMARKS.md`; CI
+automatically updates it on `main` when a release is created. The complete cross-language
+harness is `python benches/run_benches.py` and is not required for routine changes. CI also
+compares insert and search performance against the latest stable release; reproduce a release
 check with `.venv/bin/python benches/check_release.py --baseline <version>` using a fresh
 output directory and an environment with Maturin installed.
 

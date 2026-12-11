@@ -1,10 +1,17 @@
 import json
 import platform
 import sys
+import tomllib
 from pathlib import Path
 
 import pandas as pd
 import psutil
+
+
+def get_crate_version() -> str:
+    cargo_toml = Path(__file__).resolve().parent.parent / "Cargo.toml"
+    with cargo_toml.open("rb") as f:
+        return tomllib.load(f)["package"]["version"]
 
 
 def get_system_specs():
@@ -42,6 +49,7 @@ def compare_benchmarks():
         benches_dir = Path(__file__).parent
         results_path = benches_dir / "results.json"
         output_path = benches_dir.parent / "BENCHMARKS.md"
+        crate_version = get_crate_version()
 
         print(f"Reading results from: {results_path}")
         if not results_path.exists():
@@ -68,7 +76,10 @@ def compare_benchmarks():
             )
 
             # Add system specs
-            specs = get_system_specs()
+            specs = {
+                "Crate Version": f"simstring_rust {crate_version}",
+                **get_system_specs(),
+            }
             f.write("## System Specifications\n\n")
             for key, value in specs.items():
                 f.write(f"- **{key}:** {value}\n")

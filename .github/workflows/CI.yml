@@ -119,6 +119,17 @@ jobs:
             target/release-regression/package/*/Cargo.lock
             target/release-regression/source/Cargo.lock
 
+      - name: Upload BENCHMARKS.md artifact
+        if: >-
+          !cancelled() && steps.benchmarks.outcome == 'success' &&
+          github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v7
+        with:
+          name: benchmarks-md
+          path: BENCHMARKS.md
+          if-no-files-found: error
+          retention-days: 7
+
       - name: Add benchmark results to the job summary
         if: always()
         run: |
@@ -318,3 +329,39 @@ jobs:
               exit 1
               ;;
           esac
+
+  update-benchmarks:
+    name: Update BENCHMARKS.md
+    needs: [benchmark, release-please]
+    if: needs.release-please.outputs.release_created == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+
+      - name: Download BENCHMARKS.md artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: benchmarks-md
+          path: ${{ runner.temp }}/benchmarks-md
+
+      - name: Commit and push updated BENCHMARKS.md
+        env:
+          TAG_NAME: ${{ needs.release-please.outputs.tag_name }}
+        run: |
+          cp "$RUNNER_TEMP/benchmarks-md/BENCHMARKS.md" BENCHMARKS.md
+
+          if git diff --quiet -- BENCHMARKS.md && [ -z "$(git status --porcelain -- BENCHMARKS.md)" ]; then
+            echo "BENCHMARKS.md has no changes; skipping commit."
+            exit 0
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add BENCHMARKS.md
+          git commit -m "docs(benchmarks): update benchmark results for ${TAG_NAME} [skip ci]"
+          git pull --rebase origin main
+          git push origin main
